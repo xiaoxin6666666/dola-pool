@@ -1,5 +1,6 @@
 # Dola 账号池 + 异步视频任务（开源版）
-<a href="https://www.rainyun.com/MTMyNDYxNw==_">服务器请使用这个服务器</a>
+该项目需一台windos服务器服务器购买👇
+<a href="https://www.rainyun.com/MTMyNDYxNw==_">服务器购买</a>
 一个跑在自己电脑 / VPS 上的**本地 Web 面板 + 后台流水线**：把 dola 账号的登录态（CK）批量化地
 拿下来、管起来，并对外提供一套 **OpenAI / 火山 Ark 风格**的视频生成接口。
 
