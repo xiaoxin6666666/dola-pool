@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+patchright
+# ★ OpenAI 风格的视频接口是 multipart 上传，缺了它带 Form 的路由定义就报错
+python-multipart
+# ★ 过拼图人机验证要读图（找缺口位置）—— 没有这两个，出片会卡在验证码上
+#   pillow 解 PNG；numpy 做滑窗匹配/梯度（只在过验证时用）
+pillow
+numpy

@@ -1,0 +1,2287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>dola 切片 · CK → 自动登录</title>
+<style>
+  /* ---- 设计 token（2026-10-16 美化：先定色阶，再谈样式）----
+     ★ 参考 Refactoring UI 的思路：**先把灰阶/主色/语义色的色阶定死**，
+       不在各处临时 lighten/darken（否则会出现 30 个看起来一样的蓝）。
+     ★ 老的变量名（--line/--bg/--ink/--muted/--brand/--ok/--bad/--run）
+       全部保留为别名 —— 下面几百行老规则一行都不用改。 */
+  :root {
+    /* 灰阶：界面里 90% 是灰，所以灰要给够 */
+    --g0:#ffffff; --g25:#fcfcfd; --g50:#f7f8fa; --g75:#f1f3f6;
+    --g100:#eceff3; --g150:#e4e7ec; --g200:#d8dde5; --g300:#c2cad6;
+    --g400:#98a2b3; --g500:#6b7280; --g600:#4b5563; --g700:#374151;
+    --g800:#1f2328; --g900:#111827;
+    /* 主色（取一个"当按钮底色也好看"的蓝作 500） */
+    --p50:#eff6ff; --p100:#dbeafe; --p200:#bfdbfe; --p300:#93c5fd;
+    --p400:#60a5fa; --p500:#3b82f6; --p600:#2563eb; --p700:#1d4ed8;
+    /* 语义色 + 浅底（用于徽标/提示条） */
+    --ok:#047857; --ok-bg:#ecfdf5; --ok-line:#a7f3d0;
+    --warn:#b45309; --warn-bg:#fffbeb; --warn-line:#fde68a;
+    --bad:#b91c1c; --bad-bg:#fef2f2; --bad-line:#fecaca;
+    /* 别名（老规则继续用这些名字） */
+    --line:var(--g150); --line2:var(--g100); --bg:var(--g50);
+    --ink:var(--g800); --muted:var(--g500); --brand:var(--p600); --run:var(--warn);
+    /* 圆角 / 阴影 / 字体 */
+    --r-sm:6px; --r:8px; --r-lg:12px;
+    --card:var(--g0);
+    --sh-1:0 1px 2px rgba(16,24,40,.05);
+    --sh-2:0 2px 6px -1px rgba(16,24,40,.08), 0 1px 3px -1px rgba(16,24,40,.06);
+    --sh-3:0 12px 28px -10px rgba(16,24,40,.22);
+    --ring:rgba(59,130,246,.28);
+    --mono:ui-monospace,Consolas,"Cascadia Mono",Menlo,monospace;
+  }
+  /* ★ 深色模式：直接翻 token（面板一开一整天，白底刺眼） */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --g0:#171a20; --g25:#14171c; --g50:#0f1115; --g75:#1c2027;
+      --g100:#21262e; --g150:#2a3038; --g200:#343b45; --g300:#414a57;
+      --g400:#6b7684; --g500:#98a2b3; --g600:#b6bfcc; --g700:#d0d6df;
+      --g800:#e6e8ec; --g900:#f5f7fa;
+      --p50:#16233b; --p100:#1b2b49; --p200:#23375c; --p300:#2f4b7a;
+      --p400:#4f7fdc; --p500:#5b92ff; --p600:#7aa9ff; --p700:#a8c6ff;
+      --ok:#4ade80; --ok-bg:#10251b; --ok-line:#1f4a35;
+      --warn:#fbbf24; --warn-bg:#2a2110; --warn-line:#4d3c14;
+      --bad:#f87171; --bad-bg:#2b1416; --bad-line:#5a252a;
+      --bg:var(--g50); --line:var(--g150); --line2:var(--g100);
+      --sh-1:0 1px 2px rgba(0,0,0,.4);
+      --sh-2:0 2px 8px -1px rgba(0,0,0,.5);
+      --sh-3:0 14px 32px -12px rgba(0,0,0,.7);
+      --ring:rgba(122,169,255,.3);
+    }
+  }
+  /* ---- 老 token 行（保留：上面的 :root 是权威版本，这里只是兼容别名） ---- */
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+  .wrap { max-width:1260px; margin:0 auto; padding:16px 16px 64px; }
+  h1 { font-size:18px; margin:2px 0 4px; }
+  h2 { font-size:15px; margin:0; }
+  .sub { color:var(--muted); font-size:12.5px; margin:0 0 12px; }
+  code { background:#f1f3f6; border:1px solid var(--line2); border-radius:4px;
+         padding:0 4px; font-family:Consolas,Menlo,monospace; font-size:12.5px; }
+  a { color:var(--brand); }
+
+  /* ---- 顶栏 + 环境状态条 ---- */
+  .topbar { display:flex; justify-content:space-between; align-items:center;
+            gap:10px; flex-wrap:wrap; margin:0 0 10px; }
+  .brand { font-weight:700; font-size:14px; }
+  .tb-btns { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .who { color:var(--muted); font-size:12.5px; }
+  .envbar { background:#fff; border:1px solid var(--line); border-radius:10px;
+            padding:9px 12px; margin-bottom:14px; }
+  .pills { display:flex; flex-wrap:wrap; gap:6px; }
+  .pill { display:inline-flex; gap:5px; align-items:baseline; font-size:12px;
+          background:#f4f6f9; border:1px solid var(--line2); border-radius:99px;
+          padding:2px 9px; color:#374151; white-space:nowrap; }
+  .pill b { color:var(--muted); font-weight:600; }
+
+  /* ---- 横向两栏（宽屏并排，窄屏自动换成单列）---- */
+    .cols { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(400px,.95fr);
+      gap:16px; align-items:start; }
+  .col-main > .card:last-child, .col-side > .card:last-child { margin-bottom:14px; }
+  /* 进度区按内容高度对齐：视频任务较少时不再被登录列表拉成一整块空白。 */
+  .prog2 { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(250px,.8fr);
+           gap:12px; align-items:start; }
+  .prog2 > .card { min-width:0; margin-bottom:0; }
+  /* 侧列比较窄：表单标签独占一行，控件排下一行 —— 否则控件会被挤成三行 */
+  .col-side .frow { grid-template-columns:1fr; gap:6px; }
+  .col-side .stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .col-side .stat { justify-content:space-between; }
+
+  /* ---- 任务列表：**固定高度的内滚动容器** ----
+     ★ 为什么（用户 2026-10-03）：任务一条条往上堆，页面被越拉越长，
+       一路滚下去左边账号池也跟着离开视野。改成"容器里滚"：整页高度稳定。
+     ★ overscroll-behavior:contain：滚到头之后不要接着滚整页（不然还是会跑偏）。 */
+  #jobs { max-height:min(72vh, 760px); overflow-y:auto; overscroll-behavior:contain;
+          padding:8px; border:1px solid var(--line2); border-radius:8px;
+          background:#fbfcfd; }
+  #jobs.is-empty { border-style:dashed; background:transparent; }
+  #jobs::-webkit-scrollbar { width:10px; }
+  #jobs::-webkit-scrollbar-thumb { background:#cbd5e1; border-radius:6px;
+                                   border:2px solid #fbfcfd; }
+  #jobs::-webkit-scrollbar-track { background:transparent; }
+
+  /* ---- 账号池：同样固定高度内滚动 ----
+     ★ 为什么（用户 2026-10-03）："账号池那边也弄个框呗，账号越多页面拉的越长了"。
+       max-height 的好处是号少的时候框会自己缩到内容高度，不会空一大块。 */
+  #accounts { max-height:min(68vh, 720px); overflow-y:auto;
+              overscroll-behavior:contain; padding:8px;
+              border:1px solid var(--line2); border-radius:8px;
+              background:#fbfcfd; }
+  #accounts.is-empty { border-style:dashed; background:transparent; }
+  #accounts::-webkit-scrollbar { width:10px; }
+  #accounts::-webkit-scrollbar-thumb { background:#cbd5e1; border-radius:6px;
+                                       border:2px solid #fbfcfd; }
+  #accounts::-webkit-scrollbar-track { background:transparent; }
+
+  @media (max-width:1000px) {
+    .cols { grid-template-columns:1fr; }
+    .prog2 { grid-template-columns:1fr; }
+  }
+  @media (min-width:1001px) and (max-width:1180px) {
+    .cols { grid-template-columns:minmax(0,1.1fr) minmax(380px,.9fr); }
+    .prog2 { grid-template-columns:1fr; }
+  }
+
+  /* ---- 进度条 / 账号逐行列表 ---- */
+  .bar { height:8px; background:#eef1f5; border-radius:99px; overflow:hidden; }
+  .bar > i { display:block; height:100%; width:0; background:var(--brand);
+             border-radius:99px; transition:width .3s; }
+  .bar > i.ok { background:var(--ok); }
+  .bar.sm { height:6px; flex:0 0 54px; }
+  .aging { margin-top:8px; }
+  .arow { display:flex; gap:8px; align-items:center; font-size:12px;
+          color:#374151; margin:4px 0; }
+  .arow > span:first-child { flex:1 1 auto; min-width:0; overflow:hidden;
+                             text-overflow:ellipsis; white-space:nowrap; }
+  .arow > em { font-style:normal; color:var(--muted); flex:0 0 auto; }
+  .sub-h { display:flex; align-items:baseline; gap:8px; justify-content:space-between;
+           border-top:1px dashed var(--line2); margin-top:10px; padding-top:8px; }
+  .sub-h h3 { font-size:13.5px; margin:0; font-weight:700; }
+
+  /* ---- 卡片 ---- */
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px;
+          padding:14px 16px; margin-bottom:14px; }
+  .card-h { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;
+            justify-content:space-between; border-bottom:1px solid var(--line2);
+            padding-bottom:8px; margin-bottom:12px; }
+  .card-h h2 { flex:0 0 auto; }
+  .card-h .hint { flex:1 1 220px; text-align:right; }
+  @media (max-width:640px) { .card-h .hint { text-align:left; } }
+
+  /* ---- 表单 ---- */
+  label { display:block; font-weight:600; margin:0; font-size:13px; }
+  input[type=text], input[type=password], input[type=number], textarea {
+          border:1px solid var(--line); border-radius:7px; padding:8px 10px;
+          font:inherit; background:#fff; width:100%; }
+  input[type=number] { width:96px; }
+  input:focus, textarea:focus { outline:2px solid #cfe1ff; border-color:#9dc2ff; }
+  textarea { height:132px; font-family:Consolas,Menlo,monospace; font-size:12.5px;
+             resize:vertical; }
+  .frow { display:grid; grid-template-columns:170px minmax(0,1fr); gap:8px 12px;
+          align-items:center; margin-bottom:10px; }
+  .frow > label { margin:0; }
+  .frow > .fill { display:flex; gap:8px; align-items:center;
+                  flex-wrap:wrap; min-width:0; }
+  .frow > .fill > input[type=text], .frow > .fill > input[type=password] {
+          flex:1 1 200px; width:auto; }
+  /* 窗口窄（含 VS Code 内置浏览器面板）时：标签占一行，控件另起一行，避免挤成锯齿 */
+  @media (max-width:820px) {
+    .frow { grid-template-columns:1fr; gap:5px; margin-bottom:12px; }
+  }
+
+  /* ---- 按钮 ---- */
+  button { border:1px solid var(--line); background:#fff; border-radius:7px;
+           padding:7px 13px; font:inherit; cursor:pointer; color:var(--ink); }
+  button:hover { background:#f2f4f7; }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
+  button.primary:hover { background:#1a5fd0; }
+  button.danger { color:var(--bad); border-color:#eccfcb; }
+  button.danger:hover { background:#fdf0ef; }
+  button.mini { padding:3px 9px; font-size:12px; }
+  .btnrow { display:flex; gap:8px; align-items:center; flex-wrap:wrap;
+            margin-top:10px; }
+  .toolbar { display:flex; gap:6px; align-items:center; flex-wrap:wrap;
+             padding:2px 0 10px; border-bottom:1px solid var(--line2); }
+  #accSearch { flex:1 1 240px; width:auto; min-width:190px; max-width:360px; }
+  .toolbar button { white-space:nowrap; }
+  .toolbar > .hint { flex:1 1 150px; min-width:0; }
+  .check { display:inline-flex; gap:6px; align-items:center; font-weight:500;
+           font-size:12.5px; color:var(--muted); cursor:pointer; margin:0; }
+  .check input { width:auto; margin:0; }
+
+  .hint { color:var(--muted); font-size:12.5px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .out { margin-top:10px; }
+  .out:empty { display:none; }
+
+  /* ---- 名单太长：默认收起，展开后也是个**带滚动条的盒子**（不拉长页面） ---- */
+  details.names { margin:4px 0 0; }
+  details.names > summary { cursor:pointer; font-size:12.5px; color:var(--muted);
+                            list-style:none; display:inline-flex; gap:4px;
+                            align-items:center; }
+  details.names > summary::-webkit-details-marker { display:none; }
+  details.names > summary::before { content:'▸'; font-size:11px; }
+  details.names[open] > summary::before { content:'▾'; }
+  .namelist { max-height:158px; overflow:auto; margin:4px 0 0; padding:6px 8px;
+              background:#f7f8fa; border:1px solid var(--line2); border-radius:7px;
+              font-size:12px; line-height:1.7; word-break:break-all; }
+  .namelist code { background:transparent; border:0; padding:0; }
+  .bulk-line { margin:2px 0; font-size:12.5px; color:#374151; }
+  .bulk-line b { color:var(--muted); font-weight:600; }
+
+  /* ---- 折叠说明（长文字默认收起） ---- */
+  details.tip { margin-top:10px; border-top:1px dashed var(--line2); padding-top:8px; }
+  details.tip > summary { cursor:pointer; font-size:12.5px; color:var(--muted);
+                          list-style:none; display:flex; gap:6px; align-items:center; }
+  details.tip > summary::-webkit-details-marker { display:none; }
+  details.tip > summary::before { content:'?'; display:inline-flex; flex:0 0 auto;
+      align-items:center; justify-content:center; width:15px; height:15px;
+      border-radius:50%; background:#eef2f7; color:var(--muted); font-size:11px; }
+  details.tip[open] > summary { color:var(--ink); }
+  details.tip > .body { padding:8px 2px 2px 21px; font-size:12.5px;
+                        color:#374151; line-height:1.75; }
+
+  /* ---- 状态数字 ---- */
+  .stats { display:flex; gap:8px; flex-wrap:wrap; }
+  .stat { background:#f7f8fa; border:1px solid var(--line2); border-radius:8px;
+          padding:4px 10px; font-size:12.5px; color:#374151; }
+  .stat b { color:var(--muted); font-weight:600; margin-right:4px; }
+
+  /* ---- 输出块 ---- */
+  .pre { background:#0f1115; color:#d7dae0; border-radius:8px; padding:10px 12px;
+         font:12px/1.55 Consolas,Menlo,monospace; white-space:pre-wrap;
+         word-break:break-all; max-height:320px; overflow:auto; }
+  .job { border:1px solid var(--line); border-radius:8px; padding:10px 12px;
+         margin-bottom:10px; background:#fff; }
+  .job h3 { margin:0 0 6px; font-size:14px; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:99px;
+           font-size:11.5px; font-weight:600; margin-left:6px; }
+  .b-queued { background:#eef1f5; color:#4b5563; }
+  .b-running { background:#fff3d6; color:var(--run); }
+  .b-success { background:#e3f6ee; color:var(--ok); }
+  .b-failed { background:#fdecea; color:var(--bad); }
+  .b-canceled { background:#eef1f5; color:#4b5563; }
+  .kv { font-size:12.5px; color:#374151; margin:3px 0;
+        overflow-wrap:anywhere; }
+  .kv b { color:var(--muted); font-weight:600; }
+  .kv code { word-break:break-all; }
+  .warn { color:var(--bad); font-weight:600; }
+  .good { color:var(--ok); font-weight:600; }
+  .job h3 { word-break:break-all; }
+  img.shot { max-width:100%; border:1px solid var(--line); border-radius:8px;
+             margin-top:6px; }
+
+  /* ---- 账号卡片：默认收起，只显示邮箱 + 一句话状态 ---- */
+  .acc { padding:0; border:1px solid var(--line); border-radius:8px;
+         margin-bottom:8px; background:#fff; }
+  .acc > summary { list-style:none; padding:10px 12px; font-size:13.5px;
+                   color:var(--ink); display:flex; gap:10px;
+                   align-items:baseline; flex-wrap:wrap; cursor:pointer; }
+  .acc > summary::-webkit-details-marker { display:none; }
+  .acc > summary::before { content:'▸'; color:var(--muted); font-size:11px; }
+  .acc[open] > summary::before { content:'▾'; }
+  .acc[open] > summary { border-bottom:1px solid var(--line2); margin-bottom:8px; }
+  .acc > summary b { font-size:13.5px; }
+  .acc-body { padding:0 12px 10px; }
+  .acc-actions { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 8px; }
+  .ev { font:12px/1.5 Consolas,Menlo,monospace; color:#4b5563; }
+
+  /* ============================================================
+     ★★ 2026-10-16 视觉升级（用户：“搜一下这种控制面板的 UI 呗美化一下”）
+     原则：**只改外观**，不动任何 id/class/行为；老规则一律保留在上面，
+           这里靠"同权重但更靠后"覆盖。参考 Refactoring UI 的色阶思路 +
+           shadcn dashboard 那种"淡边框 + 弱阴影 + 克制的强调色"。
+     包括：层次感（阴影/圆角/间距）、按钮与输入框的 hover/focus、
+           状态徽标、滚动条、数字等宽、深色模式（token 已翻）。
+     ============================================================ */
+  html { color-scheme: light dark; -webkit-text-size-adjust:100%; }
+  body {
+    background:
+      radial-gradient(1100px 520px at 12% -12%, rgba(59,130,246,.07), transparent 62%),
+      radial-gradient(900px 460px at 100% 0%, rgba(16,185,129,.05), transparent 60%),
+      var(--bg);
+    font:14px/1.65 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  }
+  .wrap { max-width:1300px; padding:20px 20px 72px; }
+  h1 { font-size:19px; letter-spacing:.2px; }
+  .sub { font-size:13px; }
+
+  /* ---- 顶栏：粘住 + 毛玻璃（滚下去也知道自己在哪个站） ---- */
+  .topbar {
+    position:sticky; top:0; z-index:30;
+    margin:-20px -20px 16px; padding:11px 20px;
+    background:color-mix(in srgb, var(--g0) 86%, transparent);
+    backdrop-filter:saturate(1.6) blur(12px);
+    border-bottom:1px solid var(--line);
+  }
+  .brand { font-size:14.5px; letter-spacing:.3px;
+           background:linear-gradient(90deg, var(--p600), #0ea5e9);
+           -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .who { font-size:12.5px; }
+  .who b { font-family:var(--mono); color:var(--ink); }
+
+  /* ---- 卡片：淡边框 + 弱阴影 + 更大圆角；标题行更清爽 ---- */
+  .card { background:var(--card); border:1px solid var(--line);
+          border-radius:var(--r-lg); padding:16px 18px; margin-bottom:16px;
+          box-shadow:var(--sh-1); }
+  .card-h { border-bottom:1px solid var(--line2); padding-bottom:10px;
+            margin-bottom:13px; align-items:center; }
+  .card-h h2 { font-size:14.5px; font-weight:700; letter-spacing:.2px; }
+  .card-h .hint { font-size:12.5px; }
+  /* ★ 卡片标题里的说明：**换到标题下面一行**（左对齐、灰色小字）。
+     实测截图：长说明挤在标题右边会折成三行，把标题顶到中间，很难看。 */
+  .card-h { row-gap:3px; }
+  .card-h .hint { flex:1 1 100%; text-align:left; }
+  .card-h > .tb-btns, .card-h > .row { flex:0 0 auto; }
+
+  /* ---- 环境状态条：像一排"仪表" ---- */
+  .envbar { background:var(--card); border:1px solid var(--line);
+            border-radius:var(--r-lg); box-shadow:var(--sh-1); }
+  .pill { background:var(--g50); border:1px solid var(--line2);
+          border-radius:99px; padding:3px 10px; color:var(--g700);
+          font-variant-numeric:tabular-nums; }
+  .pill b { color:var(--muted); }
+
+  /* ---- 按钮：主次分明 + hover 抬起 + focus 光环 ---- */
+  button { background:var(--card); border:1px solid var(--line);
+           border-radius:var(--r); padding:7px 13px; font-weight:500;
+           box-shadow:var(--sh-1);
+           transition:background .15s, border-color .15s, box-shadow .15s,
+                      transform .06s, color .15s; }
+  button:hover { background:var(--g75); border-color:var(--g300); }
+  button:active { transform:translateY(1px); box-shadow:none; }
+  button:focus-visible { outline:none; border-color:var(--p400);
+                         box-shadow:0 0 0 3px var(--ring); }
+  button[disabled] { opacity:.55; cursor:not-allowed; box-shadow:none;
+                     transform:none; }
+  button.primary { background:linear-gradient(180deg, var(--p500), var(--p600));
+                   border-color:var(--p600); color:#fff;
+                   box-shadow:0 1px 2px rgba(37,99,235,.35); }
+  button.primary:hover { background:linear-gradient(180deg, var(--p400), var(--p500));
+                         border-color:var(--p500); }
+  button.primary[disabled] { background:var(--g300); border-color:var(--g300);
+                             color:#fff; opacity:.8; }
+  button.danger { color:var(--bad); border-color:var(--bad-line); }
+  button.danger:hover { background:var(--bad-bg); border-color:var(--bad); }
+  button.mini { padding:4px 10px; font-size:12px; box-shadow:none; }
+
+  /* ---- 输入框：统一圆角 + focus 光环 + 占位符更淡 ---- */
+  input[type=text], input[type=password], input[type=number], textarea {
+    background:var(--g0); border:1px solid var(--line); border-radius:var(--r);
+    padding:8px 11px; color:var(--ink);
+    transition:border-color .15s, box-shadow .15s;
+  }
+  input:focus, textarea:focus { outline:none; border-color:var(--p400);
+                                box-shadow:0 0 0 3px var(--ring); }
+  input::placeholder, textarea::placeholder { color:var(--g400); }
+  textarea { font-family:var(--mono); line-height:1.6; }
+
+  /* ---- 徽标 / 状态文字：语义色配浅底，深浅色模式下都读得清 ---- */
+  .badge { padding:2px 9px; font-weight:600; letter-spacing:.2px; }
+  .b-queued   { background:var(--g100);            color:var(--g600); }
+  .b-canceled { background:var(--g100);            color:var(--g600); }
+  .b-running  { background:var(--warn-bg);         color:var(--warn); }
+  .b-success  { background:var(--ok-bg);           color:var(--ok); }
+  .b-failed   { background:var(--bad-bg);          color:var(--bad); }
+  .warn { color:var(--bad); }
+  .good { color:var(--ok); }
+
+  /* ---- 数字/标识：等宽 + 表格数字（对齐、不跳动） ---- */
+  .stat { background:var(--g50); border:1px solid var(--line2);
+          border-radius:var(--r); padding:5px 11px;
+          font-variant-numeric:tabular-nums; color:var(--g700); }
+  .stat b { font-weight:600; }
+  .kv { font-size:12.5px; line-height:1.7; }
+  .kv b { font-weight:600; }
+  .kv code, .namelist, .ev, .pre { font-family:var(--mono); }
+  .arow { font-variant-numeric:tabular-nums; }
+
+  /* ---- 进度条：细一点、圆一点、加个浅底 ---- */
+  .bar { height:8px; background:var(--g100); box-shadow:inset 0 1px 2px rgba(16,24,40,.05); }
+  .bar > i { background:linear-gradient(90deg, var(--p500), var(--p400)); }
+  .bar > i.ok { background:linear-gradient(90deg, var(--ok), #34d399); }
+
+  /* ---- 账号卡片：hover 有一点反馈；展开时抬起来 ---- */
+  .acc { border-radius:var(--r); transition:border-color .15s, box-shadow .15s, transform .06s; }
+  .acc:hover { border-color:var(--g300); }
+  .acc[open] { box-shadow:var(--sh-2); border-color:var(--g200); }
+  .acc > summary { border-radius:var(--r); }
+  .acc > summary:hover { background:var(--g25); }
+  .acc > summary b { font-family:var(--mono); font-size:13px; letter-spacing:.2px;
+                     color:var(--ink); }
+  .acc-actions button { box-shadow:none; }
+
+  /* ---- 任务卡片 ---- */
+  .job { border-radius:var(--r); box-shadow:var(--sh-1); transition:box-shadow .15s; }
+  .job:hover { box-shadow:var(--sh-2); }
+  .job h3 { font-family:var(--mono); font-size:13.5px; }
+
+  /* ---- 内滚动容器：换成 token 色 + 更细的滚动条 ---- */
+  #accounts, #jobs { background:var(--g25); border-color:var(--line2);
+                     border-radius:var(--r); scrollbar-color:var(--g300) transparent;
+                     scrollbar-width:thin; }
+  #accounts::-webkit-scrollbar, #jobs::-webkit-scrollbar { width:9px; }
+  #accounts::-webkit-scrollbar-thumb, #jobs::-webkit-scrollbar-thumb {
+    background:var(--g300); border-radius:9px; border:2px solid transparent;
+    background-clip:content-box; }
+  #accounts::-webkit-scrollbar-thumb:hover, #jobs::-webkit-scrollbar-thumb:hover {
+    background:var(--g400); background-clip:content-box; }
+
+  /* ---- 提示条 / 说明折叠 / 黑底输出块 ---- */
+  details.tip > summary::before { background:var(--g100); color:var(--muted); }
+  details.tip > .body { color:var(--g700); }
+  .pre { background:#0d1117; color:#c9d1d9; border:1px solid rgba(255,255,255,.06);
+         border-radius:var(--r); }
+  .namelist { background:var(--g50); border-color:var(--line2); border-radius:var(--r); }
+  code { background:var(--g75); border-color:var(--line2); border-radius:5px;
+         color:var(--g700); }
+
+  /* ---- 禁止入场动效（踩过：`animation ... both` 在窗口不受前台/渲染被节流时
+     会**卡在 from 帧**（opacity:.6 + 位移），整块看着像"灰掉/坏了"）。
+     后台跑的面板不值得为这点动效冒风险 —— 干脆不做。 ---- */
+
+  /* ---- 深色模式补齐（实测截图发现）：老规则里这几处写死了白底/深灰字，
+     没走 token → 深色下账号行、脸书库行、任务卡还是白底，.kv/.ev 的字几乎看不见。
+     改法：换成 token（浅色下取值与原来完全一致，深色下自动翻）。 ---- */
+  .acc, .job { background:var(--card); }
+  .kv, .arow, .bulk-line { color:var(--g700); }
+  .ev { color:var(--g600); }
+  .acc-native, .acc-history { color:inherit; }
+
+  /* ============================================================
+     ★★ 2026-10-16 骨架升级（用户：“框架结构没变化呀” → 选了「左侧导航 + 点哪个显示哪个」）
+     只加外壳：卡片里的按钮 / id / 行为一个都没动（JS 全都还能按 id 找到元素）。
+     当前看哪一块由 body[data-pane] 决定；JS 万一没跑，就没有 data-pane，
+     所有卡片照旧全显示（不会变成白屏）。
+     ============================================================ */
+  .wrap { max-width:1380px; }
+  .shell { display:grid; grid-template-columns:212px minmax(0,1fr); gap:18px;
+           align-items:start; }
+  .side { position:sticky; top:62px; display:flex; flex-direction:column; gap:3px;
+          background:var(--card); border:1px solid var(--line);
+          border-radius:var(--r-lg); padding:9px; box-shadow:var(--sh-1);
+          max-height:calc(100vh - 82px); overflow:auto; }
+  .side-t { font-size:11px; font-weight:700; letter-spacing:.9px; color:var(--g400);
+            padding:7px 8px 4px; }
+  .side .nav { display:flex; align-items:center; gap:9px; width:100%;
+               background:transparent; border:1px solid transparent; box-shadow:none;
+               padding:8px 9px; border-radius:var(--r); color:var(--g700);
+               font-size:13px; font-weight:500; text-align:left; white-space:nowrap; }
+  .side .nav > i { font-style:normal; flex:0 0 20px; text-align:center; font-size:12px;
+                   font-weight:700; color:var(--g400); }
+  .side .nav:hover { background:var(--g50); border-color:transparent;
+                     transform:none; }
+  .side .nav.on { background:var(--p50); border-color:var(--p200); color:var(--p700);
+                  font-weight:600; }
+  .side .nav.on > i { color:var(--p600); }
+  .main { min-width:0; }
+  /* 内容区：只显示选中的那一块（两列布局在切换模式下失效）*/
+  body[data-pane] .cols,
+  body[data-pane] .col-main,
+  body[data-pane] .col-side { display:block; }
+  body[data-pane] .cols .card { display:none; }
+  body[data-pane] #helpCard { display:none; }
+  body[data-pane="import"]   .cols .card[data-pane="import"],
+  body[data-pane="jobs"]     .cols .card[data-pane="jobs"],
+  body[data-pane="accounts"] .cols .card[data-pane="accounts"],
+  body[data-pane="settings"] .cols .card[data-pane="settings"],
+  body[data-pane="fb"]       .cols .card[data-pane="fb"] { display:block; }
+  body[data-pane="help"] #helpCard { display:block; }
+  /* 窄屏：导航横铺在上面（笔记本小窗口也能用）*/
+  @media (max-width:1000px) {
+    .shell { grid-template-columns:1fr; }
+    .side { position:static; flex-direction:row; flex-wrap:wrap; align-items:center;
+            max-height:none; }
+    .side .nav { width:auto; }
+    .side-t { display:none; }
+  }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+
+  <div class="topbar">
+    <span class="brand">dola 账号池 · 自动登录</span>
+    <span class="tb-btns">
+      <span class="who">登录身份：<b id="whoUser">…</b></span>
+      <button class="mini" onclick="showDiag()">诊断</button>
+      <button class="mini" onclick="openPw()">改密码</button>
+      <button class="mini" onclick="doLogout()">退出登录</button>
+    </span>
+  </div>
+
+  <h1>粘一行账号 → 自动登录 → 存下 dola CK</h1>
+  <div class="sub">
+    自动开一个干净窗口登 Google → 同一个窗口切到 dola → 存下这个号的 dola CK；
+    跑完/失败都会<b>自动关窗口</b>，不用你动手收。
+  </div>
+
+  <div class="envbar">
+    <div class="pills" id="env">加载环境信息…</div>
+    <details class="tip" style="margin-top:8px;border-top:none;padding-top:0">
+      <summary>环境细节（浏览器内核 / profile 目录 / 超时）</summary>
+      <div class="body hint" id="envMore"></div>
+    </details>
+  </div>
+
+  <div class="card" id="diagCard" style="display:none">
+    <div class="card-h">
+      <h2>诊断信息</h2>
+      <span class="tb-btns">
+        <button class="mini" onclick="copyDiag()">复制全部</button>
+        <button class="mini" onclick="document.getElementById('diagCard').style.display='none'">关闭</button>
+      </span>
+    </div>
+    <div class="pre" id="diagText" style="max-height:420px">加载中…</div>
+  </div>
+
+  <div class="card" id="pwCard" style="display:none">
+    <div class="card-h"><h2>修改密码</h2><span class="hint">至少 6 位</span></div>
+    <div class="frow">
+      <label>当前密码</label>
+      <span class="fill"><input type="password" id="pwOld" autocomplete="current-password"></span>
+    </div>
+    <div class="frow">
+      <label>新密码</label>
+      <span class="fill"><input type="password" id="pwNew" autocomplete="new-password"></span>
+    </div>
+    <div class="btnrow">
+      <button class="primary" onclick="doChangePw()">保存</button>
+      <button onclick="closePw()">取消</button>
+      <span class="hint" id="pwMsg"></span>
+    </div>
+  </div>
+
+  <div class="shell">
+  <nav class="side" id="sideNav">
+    <div class="side-t">工作区</div>
+    <button class="nav" data-pane="import"   onclick="showPane('import')"><i>①</i>导入 / 排队登录</button>
+    <button class="nav" data-pane="jobs"     onclick="showPane('jobs')"><i>②</i>任务进度</button>
+    <button class="nav" data-pane="accounts" onclick="showPane('accounts')"><i>③</i>账号池</button>
+    <button class="nav" data-pane="settings" onclick="showPane('settings')"><i>④</i>设置</button>
+    <button class="nav" data-pane="fb"       onclick="showPane('fb')"><i>⑤</i>脸书账号库</button>
+    <div class="side-t">其它</div>
+    <button class="nav" data-pane="help"     onclick="showPane('help')"><i>?</i>说明 / 结论</button>
+  </nav>
+  <div class="main">
+  <div class="cols">
+  <div class="col-main">
+  <div class="card" data-pane="import">
+    <div class="card-h">
+      <h2>① 导入账号 / 排队登录</h2>
+      <span class="hint">一行一个：Google <code>账号|密码|辅助邮箱</code>；Facebook <code>UID|密码|Cookie|令牌|邮箱</code> 或 <code>UID|密码|2FA|Cookie|令牌</code>（允许空字段）</span>
+    </div>
+    <textarea id="bulk" rows="5" spellcheck="false"
+      placeholder="Google：邮箱|密码|辅助邮箱&#10;Facebook：UID|密码|c_user=UID; xs=…|令牌|邮箱（可空）"></textarea>
+    <div class="btnrow">
+      <label class="check"><input type="checkbox" id="autoStart" checked>
+        导入完就直接开始排队跑（一个号跑完再跑下一个）</label>
+    </div>
+    <div class="btnrow">
+      <button class="primary" onclick="doImport()">解析并保存</button>
+      <button onclick="doAutoAll()">🚀 把还没登录的号全部排队</button>
+    </div>
+    <!-- ★ 2026-10-16 用户：“解析成功了全部显示在下面把页面拉得很长很长” ——
+         结果不再塞在按钮行里，而且名单默认收起 + 带滚动条（见 doImport） -->
+    <div class="out" id="bulkOut"></div>
+  </div>
+  <div class="prog2">
+    <div class="card" data-pane="import">
+      <div class="card-h"><h2>登录进度</h2><span class="hint" id="progLoginHint">加载中…</span></div>
+      <div class="bar"><i id="progLoginBar"></i></div>
+      <div class="stats" id="progLoginStats"></div>
+    </div>
+    <div class="card" data-pane="import">
+      <div class="card-h"><h2>视频任务进度</h2><span class="hint" id="videoProgHint">加载中…</span></div>
+      <div class="stats" id="videoProgStats"><span class="hint">加载中…</span></div>
+      <div class="aging" id="videoProgList"></div>
+      <div class="hint" id="videoProgNote" style="margin-top:8px"></div>
+    </div>
+  </div>
+
+  <div class="card" data-pane="accounts">
+    <div class="card-h">
+      <h2>③ 账号池</h2>
+      <span class="hint">一个号一个文件夹，cookie 互不串</span>
+    </div>
+    <div class="toolbar">
+      <input type="text" id="accSearch" placeholder="搜索邮箱 / 文件夹名…（输入就过滤）"
+             oninput="applyAccFilter()">
+      <button onclick="toggleAllAcc(true)">展开本页</button>
+      <button onclick="toggleAllAcc(false)">收起本页</button>
+      <button onclick="clearAliveVerdict()"
+              title="清除旧测活留下的失效标记。只改状态，不动 CK 和登录历史。">🩹 清掉误判的「失效」</button>
+      <button onclick="closeView()">关闭查看窗口</button>
+      <button onclick="exportPickedCk()"
+              title="把勾选的号的 dola CK 导出来：一个号一个 JSON 文件（多个就打包成 zip）">⬇ 导出勾选的 dola CK</button>
+      <button onclick="ckNameSelfCheck()"
+              title="看服务端取号时到底给什么文件名（走 API 同一条路，consume=0 不会交割）">🔎 自检取号文件名</button>
+      <button class="danger" onclick="deletePickedAccounts()"
+              title="把勾选的账号整个删掉（dola CK / 登录历史 / 浏览器数据全删，不可恢复）">🗑 删除勾选的账号</button>
+      <button class="danger" onclick="cleanupHandovers()"
+              title="把「已被 API 取走（已交割）」的账号残留文件夹一次清掉 —— 只动这类号，别的号不碰">🧹 清掉已交割的空壳</button>
+                  <button onclick="cleanupBrowserCaches()"
+                    title="只清理未运行账号 profile 的 Chromium 缓存，不动 Cookie 和登录数据">🧹 清理闲置浏览器缓存</button>
+      <span class="hint" id="ckPickTip"></span>
+      <span class="hint" id="accSearchTip"></span>
+    </div>
+    <div class="out" id="viewBar"><span class="hint" id="viewStatus"></span></div>
+    <div style="margin-top:10px" id="accounts"><span class="hint">还没有账号</span></div>
+    <div class="btnrow" id="accountPager" style="justify-content:space-between;align-items:center">
+      <button id="accountPrev" onclick="changeAccountPage(-1)" title="上一页">‹ 上一页</button>
+      <span class="hint" id="accountPageInfo"></span>
+      <button id="accountNext" onclick="changeAccountPage(1)" title="下一页">下一页 ›</button>
+    </div>
+  </div>
+
+  <div class="card" data-pane="fb">
+    <div class="card-h">
+      <h2>⑥ 脸书账号库</h2>
+      <span class="hint">登录 dola 成功后入库；提取 CK 不会删这里的资料</span>
+    </div>
+    <div class="toolbar">
+      <label class="check"><input type="checkbox" id="fbReuseOn"
+             onchange="saveFbOpts()"> 开启倒计时复用</label>
+      <label class="check">多少天后复用：
+        <input type="number" id="fbReuseDays" min="1" max="365" step="1"
+               style="width:78px" onchange="saveFbOpts()"> 天</label>
+      <button onclick="fbReuseDue()"
+              title="挑一个倒计时已到的号，拿它再登一次 dola（拿新 CK）">🔄 复用到期的一个</button>
+      <button onclick="loadFbPool()">刷新</button>
+      <span class="hint" id="fbPoolTip"></span>
+    </div>
+    <div class="out" id="fbPoolOut"><span class="hint"></span></div>
+    <div style="margin-top:10px" id="fbPool"><span class="hint">库里还没有脸书号</span></div>
+  </div>
+  </div><!-- /col-main -->
+
+  <div class="col-side">
+
+  <div class="card" data-pane="jobs">
+    <div class="card-h">
+      <h2>② 任务（实时看进度）</h2>
+      <span class="hint" id="autoHint">每 3 秒自动刷新</span>
+    </div>
+    <div id="jobs"><span class="hint">还没有任务</span></div>
+  </div>
+
+  <div class="card" data-pane="settings">
+    <div class="card-h">
+      <h2>④ 设置</h2>
+      <span class="hint">改了立刻生效，存在本机 <code>app/settings.json</code>（不进 zip）</span>
+    </div>
+    <div class="frow">
+      <label>每个号之间的登录间隔（秒）</label>
+      <span class="fill">
+        <input type="number" id="importGap" min="0" max="3600" step="1"
+               style="width:90px" onchange="saveImportGap()">
+        <button onclick="saveImportGap()">保存</button>
+        <span class="hint" id="importGapOut"></span>
+        <span class="hint">登一个号 = 开一次真浏览器；连着不歇会把机器压住。<b>0 = 不歇</b>。</span>
+      </span>
+    </div>
+    <div class="frow">
+      <label>池子自动排队登录</label>
+      <span class="fill">
+        <label class="check"><input type="checkbox" id="poolAutoRun"
+               onchange="savePoolAuto()"> 池子里「还没登录好」的号自动排队跑</label>
+        <span class="hint" id="poolAutoOut"></span>
+      </span>
+    </div>
+    <div class="frow">
+      <label>视频任务并发数（1~10）</label>
+      <span class="fill">
+        <input type="number" id="setVideoConc" min="1" max="10">
+        <span class="hint">同时跑几个视频任务</span>
+      </span>
+    </div>
+    <div class="frow">
+      <label>API 取号后</label>
+      <span class="fill">
+        <label class="check"><input type="checkbox" id="setCkDelAcc">
+          连账号一起删（取走即删号）</label>
+        <span class="hint">勾上：带 token 取 CK 之后**整个账号文件夹一起删**（面板上不会再留空壳）。
+          不勾：只删 CK 文件并把号标成「已交割」（号还在列表里，但本机不再使用）。
+          面板上的「⬇ 导出」按钮永远不会删号。</span>
+      </span>
+    </div>
+    <div class="btnrow">
+      <button class="primary" onclick="saveSettings()">保存设置</button>
+      <span class="hint" id="setOut"></span>
+    </div>
+    <!-- ★ 对外对接：别的程序用这个 token 调 /api/*，不必登录面板。 -->
+    <div class="frow" style="margin-top:12px">
+      <label>对外 API Token</label>
+      <span class="fill">
+        <code id="apiTok" title="给别的程序对接用">读取中…</code>
+        <button onclick="copyApiToken()">复制</button>
+        <button onclick="resetApiToken()">重新生成</button>
+      </span>
+    </div>
+    <div class="hint">别的程序（另一台机器/别的服务）这样调：
+      <code>Authorization: Bearer &lt;token&gt;</code> ｜ 接口文档：根目录 <code>API.md</code>。<br>
+      默认只监听 127.0.0.1（外面连不上）；要对外用 <code>start-public.cmd</code>
+      绑 0.0.0.0 + 放通 TCP 8010。</div>
+    <div class="frow">
+      <label>API 白名单 IP</label>
+      <span class="fill">
+        <input type="text" id="setAllowIps"
+               placeholder="留空=不限制；多个用逗号分开，支持 1.2.3.4 / 192.168.1.* / 203.0.113.0/24">
+      </span>
+    </div>
+    <div class="hint">只对「带 token 调用」生效（面板登录不受影响）。
+      调用方 IP 不在名单里 → <code>403 ip_not_allowed</code>。
+      <span id="apiClientIp"></span></div>
+    <div class="hint"><span class="warn">⚠ 这个 token 的权限＝面板权限：
+      能删账号、能启动登录队列（会消耗浏览器和出口流量）</span>。别外传；对外时建议只允许白名单 IP，
+      并加一层 HTTPS/反代。</div>
+  </div>
+  </div><!-- /col-side -->
+  </div><!-- /cols -->
+
+  <details class="tip card" id="helpCard"
+           style="border:1px solid var(--line);border-radius:10px;padding:12px 16px;background:var(--card)">
+    <summary>说明 / 怎么判断结论（点开看）</summary>
+    <div class="body" style="padding-left:21px">
+      <div>· <b>成功</b>：卡片显示「成功」并列出这个号的 dola CK（含 sessionid 到期时间）—— 窗口会自动关掉</div>
+      <div>· <b>失败</b>：看卡片里的「结论」+ 截图链接（截图都存下来了，不用留着窗口）—— 窗口同样自动关</div>
+      <div>· <b>需要人工</b>（Google 弹「确认是你本人 / 两步验证」）：<span class="warn">只有这一种情况</span>会把窗口给你留着 —— 点完验证回卡片按「我已登完，继续」，后面全自动</div>
+      <div>· <b>卡住某个没见过的页面</b>：用救火接口现场点，不重新跑也不浪费号：<code>POST /api/accounts/rescue</code>，参数 <code>{texts:["按钮文字"], account_key:"邮箱", do_export:true}</code></div>
+      <div>· 排队只跟<b>还没登录好</b>的号有关：已经有 dola CK 的号不会被排、也不会被点名</div>
+    </div>
+  </details>
+
+  </div><!-- /main -->
+  </div><!-- /shell -->
+
+</div>
+
+<dialog id="otpDialog" style="border:1px solid #ddd;border-radius:16px;padding:24px;min-width:300px">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>登录验证码</b><button onclick="closeOtp()">关闭</button></div>
+  <div id="otpCode" style="font-size:36px;letter-spacing:6px;color:#1677ff;text-align:center;margin:20px 0">—</div>
+  <div id="otpCountdown" class="hint" style="text-align:center">加载中…</div>
+  <div class="btnrow" style="justify-content:center;margin-top:16px"><button id="otpCopy" onclick="copyOtp()" disabled>复制验证码</button><button onclick="refreshOtpCode()">刷新</button></div>
+  <div id="otpMessage" class="hint" style="margin-top:12px;text-align:center"></div>
+</dialog>
+<script>
+const $ = (id) => document.getElementById(id);
+let lastJobCount = 0;
+
+function fmtState(s) {
+  const map = { queued:'排队中', running:'运行中', success:'成功',
+                failed:'失败', canceled:'已取消' };
+  return `<span class="badge b-${s}">${map[s] || s}</span>`;
+}
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// 任务卡里的 URL / 路径很长，直接铺会把窄列折成一团乱麻 —— 截断显示，
+// 完整值放到 title 里（鼠标停上去能看全）。
+function shorten(s, n) {
+  const t = String(s == null ? '' : s);
+  return t.length <= n ? t : (t.slice(0, n) + '…');
+}
+
+function shortWithTitle(s, n) {
+  return '<span title="' + esc(s) + '">' + esc(shorten(s, n)) + '</span>';
+}
+
+// ---- 左侧导航：点哪个显示哪一块（2026-10-16 骨架升级；卡片里的东西一个都没动）
+// quiet=true：只切显示、不主动拉数据（启动时各块自己已经在加载了）
+const PANE_LABELS = { import:'① 导入 / 排队登录', jobs:'② 任务进度',
+                      accounts:'③ 账号池', settings:'④ 设置',
+                      fb:'⑤ 脸书账号库', help:'? 说明 / 结论' };
+function showPane(k, quiet) {
+  if (!PANE_LABELS[k]) k = 'import';
+  document.body.dataset.pane = k;
+  document.querySelectorAll('#sideNav .nav').forEach((b) =>
+    b.classList.toggle('on', b.dataset.pane === k));
+  try { localStorage.setItem('uiPane', k); } catch (e) { /* 存不了就算了 */ }
+  if (!quiet) {
+    if (k === 'import')   loadProgress();
+    if (k === 'jobs')     refresh();
+    if (k === 'accounts') loadAccounts();
+    if (k === 'fb')       loadFbPool();
+    if (k === 'settings') { loadSettings(); loadApiToken(); }
+  }
+  window.scrollTo(0, 0);
+}
+function bootPane() {
+  let k = 'import';
+  try { k = localStorage.getItem('uiPane') || 'import'; } catch (e) { /* 同上 */ }
+  showPane(k, true);
+}
+
+async function loadEnv() {
+  try {
+    const r = await fetch('/api/env');
+    const e = await r.json();
+    const bp = e.browser_path || '';
+    const pill = (k, v, t) => '<span class="pill"' + (t ? ' title="' + esc(t) + '"' : '')
+      + '><b>' + esc(k) + '</b>' + esc(v) + '</span>';
+    $('env').innerHTML =
+      pill('构建：', e.build || '?', '和打包时打印的构建号对不上 = 没部署/没重启') +
+      pill('内核：', bp ? (bp.split('\\').pop() || bp) : '内置 Chromium（会被 Google 拒）') +
+      pill('有头：', e.headless ? '否' : '是') +
+      pill('无痕：', e.incognito ? '开' : '关');
+    $('envMore').innerHTML =
+      '浏览器内核：<code>' + esc(bp || '内置 Chromium') + '</code> ｜ 库：<b>'
+      + esc(e.browser_lib) + '</b> ｜ 登录超时：<b>' + esc(e.login_timeout_sec) + 's</b><br>'
+      + 'profile 目录：<code>' + esc(e.profile_root) + '</code>'
+      + (bp ? '' : ' <span class="warn">⚠ 正在用内置 Chromium —— Google 会判它'
+              + '「不安全浏览器」并拒登，必须换真 Chrome/Edge</span>');
+  } catch (err) {
+    $('env').textContent = '取环境信息失败：' + err;
+  }
+}
+
+// 已去掉「手动拿 Google CK」「手动粘贴 CK 注入」那一整套：
+// 现在是纯自动路径（邮箱+密码 → 自动登 Google → 自动登 dola → 存 dola CK），
+// 浏览器由程序自动开、自动关，不留手动按钮。
+
+async function doVerify(email) {
+  await fetch('/api/verify', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ account_key:email })
+  });
+  refresh();
+}
+
+async function doCancel(id) {
+  await fetch('/api/jobs/' + id + '/cancel', { method:'POST' });
+  refresh();
+}
+
+async function doRelogin(id) {
+  const r = await fetch('/api/jobs/' + id + '/relogin', { method:'POST' });
+  if (!r.ok) {
+    const e = await r.json().catch(()=>({}));
+    alert('重跑失败：' + (e.detail || r.status));
+    return;
+  }
+  refresh();
+}
+
+let lastJobsHtml = '';
+
+function renderJobs(data) {
+  const jobs = data.jobs || [];
+  const html = !jobs.length
+    ? '<span class="hint">还没有任务</span>'
+    : jobs.map(j => {
+    let h = `<div class="job"><h3>${esc(j.account_key)} · ${esc(j.kind)}${fmtState(j.state)}</h3>`;
+    h += `<div class="kv"><b>当前步骤</b>：${esc(j.step)} <span class="hint">(${j.id})</span></div>`;
+    if (j.url) h += `<div class="kv"><b>地址</b>：${shortWithTitle(j.url, 52)}</div>`;
+    if (j.title) h += `<div class="kv"><b>标题</b>：${shortWithTitle(j.title, 48)}</div>`;
+    if (j.body_head) h += `<div class="kv"><b>页面文字</b>：${shortWithTitle(j.body_head, 90)}</div>`;
+    if (j.need_human) {
+      h += `<div class="kv warn">⚠ 疑似需要人工：${esc((j.need_human_markers||[]).join('、'))}</div>`;
+    }
+    if (j.good_markers) {
+      h += `<div class="kv good">✔ 正面信号：${esc(j.good_markers.join('、'))}</div>`;
+    }
+    if (j.cookie_count) h += `<div class="kv"><b>解析 cookie</b>：${j.cookie_count} 条（${esc(j.parse_kind)}）</div>`;
+    if (typeof j.injected === 'number') h += `<div class="kv"><b>注入成功</b>：${j.injected} 条</div>`;
+    if (j.submitted_file) h += `<div class="kv"><b>提交的 CK 已存档</b>：<code>${shortWithTitle(j.submitted_file, 44)}</code></div>`;
+    if (j.facebook_login_method && j.state === 'success') {
+      h += `<div class="kv"><b>Facebook 登录方式</b>：${j.facebook_ck_verified
+        ? 'CK 登录成功（未提交密码）' : '账号密码兜底成功；CK 登录未通过'}</div>`;
+    }
+    if (typeof j.cookie_jar_google_total === 'number') {
+      h += `<div class="kv"><b>浏览器 cookie 罐里的 Google 域</b>：${j.cookie_jar_google_total} 条</div>`;
+    }
+    if (j.cookie_jar_google && j.cookie_jar_google.length) {
+      h += `<div class="kv good"><b>其中关键项</b>：${esc(j.cookie_jar_google.join('、'))}</div>`;
+    }
+    if (j.cookie_jar_read_failed) {
+      h += `<div class="kv warn"><b>读 cookie 罐失败</b>：${esc(j.cookie_jar_read_failed)}</div>`;
+    }
+    if (typeof j.profile_file_count === 'number') {
+      h += `<div class="kv">profile 目录文件数：${j.profile_file_count} <span class="hint">（>0 说明浏览器真的在用这个目录）</span></div>`;
+    }
+    if (j.google_verdict) {
+      const v = j.google_verdict;
+      const cls = v === 'signed_in' ? 'good' : (v === 'not_signed_in' ? 'warn' : '');
+      const label = ({ signed_in:'Google 认了 ✅', not_signed_in:'Google 不认 ❌',
+                       unknown:'没测出结论 ⚠' })[v] || v;
+      h += `<div class="kv ${cls}"><b>Google 前置校验</b>：${esc(label)}</div>`;
+      if (j.google_check_url) h += `<div class="kv"><b>Google 落点</b>：${esc(j.google_check_url)}</div>`;
+      if (j.google_key_missing && j.google_key_missing.length) {
+        h += `<div class="kv warn"><b>缺失的关键 cookie</b>：${esc(j.google_key_missing.join('、'))}</div>`;
+      }
+      if (j.google_key_present && j.google_key_present.length) {
+        h += `<div class="kv good"><b>已带上的关键 cookie</b>：${esc(j.google_key_present.join('、'))}</div>`;
+      }
+      if (j.google_screenshot) {
+        h += `<div class="kv">Google 校验截图：<a href="${esc(j.google_screenshot)}" target="_blank" rel="noopener">在新标签打开</a></div>`;
+      }
+    }
+    if (j.google_check_note) h += `<div class="kv">${esc(j.google_check_note)}</div>`;
+    if (j.inject_failed && j.inject_failed.length) {
+      h += `<details><summary class="warn">注入失败 ${j.inject_failed.length} 条</summary><div class="pre">`
+         + esc(j.inject_failed.join('\n')) + '</div></details>';
+    }
+    if (j.dola_cookie_count) {
+      h += `<div class="kv good"><b>dola cookie</b>：${j.dola_cookie_count} 条，已存 `
+         + `<code>${shortWithTitle(j.captured_file, 40)}</code></div>`;
+    }
+    if (j.profile_sessionid_before !== undefined) {
+      h += `<div class="kv"><b>复用前有 sessionid</b>：${j.profile_sessionid_before ? '有' : '没有'}`
+         + ` ｜ <b>复用后</b>：${j.profile_sessionid_after ? '有' : '没有'}</div>`;
+    }
+    if (j.message) h += `<div class="kv"><b>结论</b>：${esc(j.message)}</div>`;
+    if (j.error && j.error !== j.message) h += `<div class="kv warn">${esc(j.error)}</div>`;
+    if (j.screenshot) h += `<div class="kv">截图：<a href="${esc(j.screenshot)}" target="_blank" rel="noopener">在新标签打开</a></div>`;
+    if (j.events && j.events.length) {
+      h += `<details><summary>事件流 ${j.events.length} 条</summary><div class="ev">`
+         + j.events.map(e => `${new Date(e.ts*1000).toLocaleTimeString()} [${esc(e.step)}] ${esc(e.note||'')}`).join('<br>')
+         + '</div></details>';
+    }
+    h += `<div class="row" style="margin-top:8px">`;
+    if (j.state === 'running' || j.state === 'queued') {
+      h += `<button class="mini" onclick="doCancel('${j.id}')">取消</button>`;
+    }
+    h += `<button class="mini" onclick="doVerify('${esc(j.account_key)}')">验证 profile 复用</button>`;
+    h += `<button class="mini" onclick="doRelogin('${j.id}')">用这份 CK 再跑一次</button>`;
+    h += `</div></div>`;
+    return h;
+  }).join('');
+
+  // ★ 内容没变就不要动 DOM —— 否则每 3 秒重建一次列表，图片/滚动位置都会跳
+  const ah = $('autoHint');
+  const countTxt = '每 3 秒自动刷新 · 共 ' + jobs.length + ' 个'
+    + (jobs.length ? '（最新在最上面，列表内滚动）' : '');
+  if (html === lastJobsHtml) {
+    if (ah) ah.textContent = countTxt;
+    return;
+  }
+  lastJobsHtml = html;
+  const box = $('jobs');
+  if (box) {
+    // ★ 重渲染会把容器的滚动位置**弹回顶部** —— 先记下来再恢复。
+    //   否则你正在往下看第 8 条，每 3 秒一次的刷新就把你顶回第 1 条。
+    const keepTop = box.scrollTop;
+    box.innerHTML = html;
+    box.classList.toggle('is-empty', !jobs.length);
+    box.scrollTop = keepTop;
+  }
+  if (ah) ah.textContent = countTxt;
+}
+
+let diagCache = '';
+
+async function showDiag() {
+  $('diagCard').style.display = 'block';
+  $('diagText').textContent = '加载中…';
+  try {
+    const r = await fetch('/api/diagnose');
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    diagCache = d.text || '';
+    $('diagText').textContent = diagCache;
+  } catch (err) {
+    $('diagText').textContent = '请求失败：' + err;
+  }
+}
+
+async function copyDiag() {
+  try {
+    await navigator.clipboard.writeText(diagCache);
+    alert('已复制，直接粘贴出来即可');
+  } catch (err) {
+    alert('自动复制失败，手动选中下面那段文字吧');
+  }
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/jobs');
+    if (r.status === 401) { location.href = '/login'; return; }
+    renderJobs(await r.json());
+  } catch (err) { /* 忽略瞬时错误 */ }
+}
+
+async function loadMe() {
+  try {
+    const r = await fetch('/api/auth/me');
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    $('whoUser').textContent = d.user || '?';
+  } catch (err) { /* 忽略瞬时错误 */ }
+}
+
+function fmtTs(t) {
+  if (!t) return '—';
+  return new Date(t * 1000).toLocaleString('zh-CN');
+}
+
+function fmtAgo(t) {
+  if (!t) return '还没测过';
+  const s = Math.max(0, Date.now() / 1000 - t);
+  if (s < 90) return `${Math.round(s)} 秒前`;
+  if (s < 5400) return `${Math.round(s / 60)} 分钟前`;
+  if (s < 172800) return `${(s / 3600).toFixed(1)} 小时前`;
+  return `${(s / 86400).toFixed(1)} 天前`;
+}
+
+// 间隔（分钟）→ 人话：1440 → 「每天一次」，120 → 「每 2 小时」
+//   ★ 为什么不直接显示分钟：设成一天一次时会写成「每 1440 分钟」，看不懂。
+function fmtIv(m) {
+  m = parseInt(m, 10) || 0;
+  if (m <= 0) return '已关';
+  if (m >= 1440) return (m === 1440) ? '每天一次' : ('每 ' + (m / 1440) + ' 天');
+  if (m % 60 === 0) return '每 ' + (m / 60) + ' 小时';
+  return '每 ' + m + ' 分钟';
+}
+
+let lastAccHtml = '';
+let allAccountItems = [];
+let accountPage = 0;
+let accountFilter = '';
+let accountFilterTimer = 0;
+const ACCOUNT_PAGE_SIZE = 100;
+const pickedAccountEmails = new Set();
+const openedAccountEmails = new Set();
+async function loadAccounts() {
+  try {
+    const query = (document.getElementById('accSearch')?.value || '').trim();
+    const offset = accountPage * ACCOUNT_PAGE_SIZE;
+    const url = '/api/accounts/page?offset=' + offset + '&limit='
+      + ACCOUNT_PAGE_SIZE + '&keyword=' + encodeURIComponent(query);
+    const r = await fetch(url);
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    allAccountItems = d.items || [];
+    const total = Number(d.total) || 0;
+    const pageCount = Math.max(1, Math.ceil(total / ACCOUNT_PAGE_SIZE));
+    const clampedPage = Math.min(accountPage, pageCount - 1);
+    if (clampedPage !== accountPage) {
+      accountPage = clampedPage;
+      return loadAccounts();
+    }
+    const items = allAccountItems;
+    const pageInfo = $('accountPageInfo');
+    if (pageInfo) pageInfo.textContent = total
+      ? `显示 ${offset + 1}-${Math.min(offset + items.length, total)} / ${total} 个 · 第 ${accountPage + 1}/${pageCount} 页`
+      : (query ? '没有匹配的账号' : '还没有账号');
+    const searchTip = $('accSearchTip');
+    if (searchTip) searchTip.textContent = query ? `匹配 ${total} 个` : '';
+    const prev = $('accountPrev'), next = $('accountNext');
+    if (prev) prev.disabled = accountPage <= 0;
+    if (next) next.disabled = accountPage >= pageCount - 1;
+    const pager = $('accountPager');
+    if (pager) pager.style.display = total > ACCOUNT_PAGE_SIZE || query ? 'flex' : 'none';
+    const accHtml = !items.length
+      ? `<span class="hint">${query ? '没有匹配的账号。' : '还没有账号。在上面文本框里粘一行「账号|密码|辅助邮箱」导入就会建文件夹。'}</span>`
+      : items.map(a => {
+      let exp = '';
+      if (a.sessionid_expires) {
+        const days = (a.sessionid_expires - Date.now() / 1000) / 86400;
+        exp = ` ｜ sessionid 到期 <b>${fmtTs(a.sessionid_expires)}</b>（剩余 ${days.toFixed(1)} 天）`;
+      }
+      // 折叠行一眼要看懂：CK 还剩多久 / 测活结论 / 上次测活多久前
+      const short = [
+        a.has_dola_ck
+          ? (a.sessionid_expires
+              ? `dola CK 剩 ${((a.sessionid_expires - Date.now()/1000)/86400).toFixed(1)} 天`
+              : 'dola CK：有')
+          : 'dola CK：没有',
+        a.handed_over ? 'CK 已交割（本机不再用）' : '',
+      ].filter(Boolean).join(' · ');
+      const ageTxt = (a.dola_age_hours != null)
+        ? `刚登录 ${a.dola_age_hours.toFixed(1)} 小时` : '';
+      const rec = a.login_record || {};
+      const native = (a.native && a.native.exists)
+        ? (a.native.deferred ? '存在，展开后读取' : a.native.total != null
+            ? `${a.native.total} 条（含 sessionid：${a.native.has_sessionid ? '<span class="good">有</span>' : '<span class="warn">没有</span>'}）`
+            : '读不出来' + esc(a.native.error || ''))
+        : '还没有';
+      return `<details class="job acc" data-email="${esc(a.email)}" data-kv="${esc(a.dir)}"
+        ontoggle="handleAccountToggle(this)">
+        <summary>
+          <input type="checkbox" class="acc-pick" data-email="${esc(a.email)}"
+                 onchange="rememberAccountPick(this)"
+                 title="勾上它，再用上面「⬇ 导出勾选的 dola CK」/「🗑 删除勾选的账号」一起处理">
+          <b>${esc(a.name || a.email)}</b>
+          <span class="hint">${esc(short)}</span>
+        </summary>
+        <div class="acc-body">
+          <div class="acc-actions">
+            <button class="acc-open" data-email="${esc(a.email)}" data-target="dola">🔎 打开当前 dola 账号</button>
+            <button class="acc-open" data-email="${esc(a.email)}" data-target="google" ${rec.provider === 'facebook' ? 'hidden' : ''}>🔎 打开当前谷歌账号</button>
+            <button class="primary acc-auto" data-email="${esc(a.email)}"
+              ${(rec.can_auto_login ?? rec.has_password) ? '' : 'disabled title="先导入账号凭据"'}>
+              🤖 自动登录（${rec.provider === 'facebook' ? 'Facebook CK' : 'Google'} → dola）</button>
+            ${rec.provider === 'facebook' && rec.has_two_factor ? `<button class="acc-otp" data-email="${esc(a.email)}">🔐 获取登录验证码</button>` : ''}
+            <button class="acc-resume" data-email="${esc(a.email)}" ${rec.provider === 'facebook' ? 'hidden' : ''}
+              title="Google 弹验证码/两步验证时，你去窗口里手动点完，再点这个继续">
+              ✅ 我已登完，继续（导 CK → 登 dola）</button>
+            <button class="acc-del" data-email="${esc(a.email)}"
+              title="整个删掉：ck、历史、浏览器数据都没了">🗑 删除这个账号</button>
+            <button class="acc-ck" data-email="${esc(a.email)}" data-name="${esc(a.name || '')}"
+              ${a.has_dola_ck ? '' : 'disabled title="这个号还没有 dola CK，先登录一次"'}
+              title="导出这个号的 dola CK（文件名 = 上面那个名字，例：f22cc58aa3895.dola.ck.json）">⬇ 导出 dola CK</button>
+          </div>
+          <div class="kv"><b>能不能跑视频任务</b>：${a.can_video
+            ? '<span class="good">可以</span>'
+            : '<span class="warn">不行</span>　<span class="hint">' + esc(a.video_block_reason || '') + '</span>'}</div>
+          <div class="kv"><b>dola CK</b>：${a.has_dola_ck
+            ? '<span class="good">有</span>' + exp
+            : '<span class="warn">没有</span>'}
+            ${ageTxt ? '　<span class="hint">' + esc(ageTxt) + '</span>' : ''}</div>
+          ${rec.has_password ? `<div class="kv"><b>录入的 ${rec.provider === 'facebook' ? 'Facebook' : 'Google'} 账号</b>：${esc(a.email)}
+            ｜ 密码：<code>${esc(rec.password_masked)}</code>
+            ｜ 辅助邮箱：<span class="hint">${rec.recovery_email
+              ? esc(rec.recovery_email) + '（已过滤，不当账号）' : '（无）'}</span></div>` : ''}
+          <div class="kv"><b>浏览器原生 cookie 库</b>：<span class="acc-native">${native}</span>
+            <span class="hint">（存在账号文件夹里的 <code>profile\\Default\\Network\\Cookies</code>）</span></div>
+          <div class="kv"><b>最近一次</b>：${esc(a.last_state || '—')}　${esc(a.last_message || '')}</div>
+          <div class="kv"><b>文件夹</b>：<code>${shortWithTitle(a.dir, 40)}</code> ｜ 历史 <span class="acc-history">展开后读取</span></div>
+        </div>
+      </details>`;
+    }).join('');
+    if (accHtml !== lastAccHtml) {
+      // 记住哪些是展开的，重渲染后恢复（否则数据一变就把你展开的卡片收起来）
+      const opened = new Set();
+      document.querySelectorAll('#accounts .acc[open]').forEach(
+        el => opened.add(el.dataset.email));
+      // ★ 勾选状态在分页/重绘后都保留。
+      //   勾了号、还没来得及点导出就被重渲染清掉了。
+      document.querySelectorAll('#accounts .acc-pick').forEach(
+        el => { if (el.checked) pickedAccountEmails.add(el.dataset.email); });
+      document.querySelectorAll('#accounts .acc[open]').forEach(
+        el => openedAccountEmails.add(el.dataset.email));
+      lastAccHtml = accHtml;
+      // ★ 账号池是个**固定高度的滚动容器**（号多了也不把页面拉长），
+      //   重渲染会把它弹回顶部 —— 先记住再恢复，否则你正翻到第 30 个号，
+      //   定时刷新就把你顶回第 1 个。
+      const accBox = $('accounts');
+      const keepAccTop = accBox ? accBox.scrollTop : 0;
+      $('accounts').innerHTML = accHtml;
+      if (accBox) {
+        accBox.classList.toggle('is-empty', !items.length);
+        accBox.scrollTop = keepAccTop;
+      }
+      document.querySelectorAll('#accounts .acc').forEach(el => {
+        if (opened.has(el.dataset.email)) openedAccountEmails.add(el.dataset.email);
+        el.open = openedAccountEmails.has(el.dataset.email);
+      });
+      document.querySelectorAll('#accounts .acc-pick').forEach(el => {
+        el.checked = pickedAccountEmails.has(el.dataset.email);
+      });
+      updateCkPickTip();
+    }
+    applyAccFilter();
+  } catch (err) { /* 忽略瞬时错误 */ }
+}
+
+async function loadAccountDetails(card) {
+  if (card.dataset.detailsLoaded || card.dataset.detailsLoading) return;
+  card.dataset.detailsLoading = '1';
+  const nativeEl = card.querySelector('.acc-native');
+  const historyEl = card.querySelector('.acc-history');
+  if (nativeEl) nativeEl.textContent = '读取中…';
+  if (historyEl) historyEl.textContent = '读取中…';
+  try {
+    const url = '/api/accounts/details?email=' + encodeURIComponent(card.dataset.email || '');
+    const r = await fetch(url);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    const n = d.native || {};
+    if (nativeEl) {
+      nativeEl.innerHTML = !n.exists ? '还没有'
+        : n.total != null
+          ? `${n.total} 条（含 sessionid：${n.has_sessionid
+              ? '<span class="good">有</span>' : '<span class="warn">没有</span>'}）`
+          : '读不出来：' + esc(n.error || '未知错误');
+    }
+    if (historyEl) historyEl.textContent = d.history_lines == null
+      ? '读取失败' : d.history_lines + ' 条';
+    card.dataset.detailsLoaded = '1';
+  } catch (err) {
+    if (nativeEl) nativeEl.textContent = '读取失败：' + err.message;
+    if (historyEl) historyEl.textContent = '读取失败';
+  } finally {
+    delete card.dataset.detailsLoading;
+  }
+}
+
+// 搜索走服务端过滤，只重绘账号容器，不会让搜索框失焦。
+function applyAccFilter() {
+  const el = $('accSearch');
+  if (!el) return;
+  const q = (el.value || '').trim().toLowerCase();
+  if (q !== accountFilter) {
+    accountFilter = q;
+    accountPage = 0;
+    lastAccHtml = '';
+    clearTimeout(accountFilterTimer);
+    accountFilterTimer = setTimeout(loadAccounts, 180);
+    const tip = $('accSearchTip');
+    if (tip) tip.textContent = q ? '正在筛选全部账号…' : '';
+  }
+}
+
+function changeAccountPage(delta) {
+  accountPage = Math.max(0, accountPage + delta);
+  lastAccHtml = '';
+  loadAccounts();
+}
+
+function rememberAccountPick(el) {
+  if (!el || !el.dataset.email) return;
+  if (el.checked) pickedAccountEmails.add(el.dataset.email);
+  else pickedAccountEmails.delete(el.dataset.email);
+  updateCkPickTip();
+}
+
+function handleAccountToggle(card) {
+  if (!card || !card.dataset.email) return;
+  if (card.open) {
+    openedAccountEmails.add(card.dataset.email);
+    loadAccountDetails(card);
+  } else {
+    openedAccountEmails.delete(card.dataset.email);
+  }
+}
+
+function toggleAllAcc(open) {
+  document.querySelectorAll('#accounts .acc').forEach(c => { c.open = !!open; });
+}
+
+// ---------------- ⑥ 脸书账号库 ----------------
+//   ★ 用户 2026-10-13：单独存一份脸书账号资料；dola 登录成功后入库；
+//     按“自定义多少天”倒计时；到期拿同一个号**再登一次 dola**（拿新 CK），
+//     登录成功又重新开始倒计时 —— 所以是个循环。提取 CK 不会删这里的资料。
+let fbItems = [];
+
+async function loadFbPool() {
+  try {
+    const r = await fetch('/api/fb/pool');
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    if (!r.ok) return;
+    const on = $('fbReuseOn'), days = $('fbReuseDays');
+    if (on && !on.dataset.touched) on.checked = !!d.enabled;
+    if (days && !days.dataset.touched) days.value = (d.days == null ? 7 : d.days);
+    const st = d.stats || {};
+    const tip = $('fbPoolTip');
+    if (tip) tip.textContent = '库里有 ' + (st.total || 0) + ' 个，其中 '
+      + (st.due || 0) + ' 个到期可复用'
+      + (st.with_2fa ? ('；' + st.with_2fa + ' 个带 2FA 密钥') : '');
+    const out = $('fbPoolOut');
+    const rs = d.reuse_state || {};
+    if (out && rs.note) out.innerHTML = '<span class="hint">' + esc(rs.note) + '</span>';
+    fbItems = d.items || [];
+    renderFbPool();
+  } catch (err) { /* 忽略瞬时错误 */ }
+}
+
+function renderFbPool() {
+  const box = $('fbPool');
+  if (!box) return;
+  if (!fbItems.length) {
+    box.innerHTML = '<span class="hint">库里还没有脸书号。脸书格式的号登录 dola 成功后会自动进来。</span>';
+    return;
+  }
+  box.innerHTML = fbItems.map(x => {
+    const when = x.last_dola_login_at ? fmtTs(x.last_dola_login_at) : '还没登过 dola';
+    const cd = x.due
+      ? '<span class="good">已到期，可复用</span>'
+      : ('<span class="hint">还有 ' + x.days_left + ' 天（'
+         + fmtTs(x.due_at) + ' 到期）</span>');
+    return `<details class="job acc" data-uid="${esc(x.uid)}">
+      <summary><b>${esc(x.uid)}</b>
+        <span class="hint">${esc(x.contact_email || '（无辅助邮箱）')}${x.has_two_factor ? ' · 有 2FA' : ''} · cookie ${x.cookie_count} 条</span></summary>
+      <div class="acc-body">
+        <div class="acc-actions">
+          <button class="fb-reuse" data-uid="${esc(x.uid)}">🔄 复用登录 dola</button>
+          <button class="fb-line" data-uid="${esc(x.uid)}">📋 复制发货格式</button>
+          <button class="danger fb-del" data-uid="${esc(x.uid)}">🗑 从库里删掉</button>
+        </div>
+        <div class="kv"><b>上次登 dola</b>：${esc(when)}　｜　累计 ${x.dola_login_count || 0} 次</div>
+        <div class="kv"><b>倒计时</b>：${cd}</div>
+        <div class="kv"><b>2FA</b>：${x.two_factor_kind === 'secret'
+            ? '<span class="good">密钥已保存</span>（到期能自己算验证码）'
+            : (x.two_factor_kind === 'code'
+                ? '<span class="warn">只有 6 位码</span>（记录里没存 2FA 密钥，过期后没法再算）'
+                : '<span class="warn">没有</span>')}
+          　｜　<b>原始发货行</b>：${x.has_raw_line
+            ? '<span class="good">已原样保存</span>' : '<span class="hint">没存（按字段拼回）</span>'}</div>
+        <div class="kv"><b>来源</b>：${esc(x.source || '—')}　｜　密码：${x.has_password ? '有' : '<span class="warn">没有</span>'}　｜　Token：${x.token ? '有' : '没有'}</div>
+      </div></details>`;
+  }).join('');
+}
+
+async function saveFbOpts() {
+  const on = $('fbReuseOn'), days = $('fbReuseDays');
+  if (on) on.dataset.touched = '1';
+  if (days) days.dataset.touched = '1';
+  const n = parseInt(days && days.value, 10);
+  const out = $('fbPoolOut');
+  try {
+    const res = await jfetch('/api/fb/pool/config', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({enabled: !!(on && on.checked), days: isNaN(n) ? 7 : n})
+    });
+    if (out) out.innerHTML = '<span class="' + (res.ok ? 'good' : 'warn') + '">'
+      + esc((res.data || {}).note || res.raw || ('HTTP ' + res.status)) + '</span>';
+    loadFbPool();
+  } catch (err) {
+    if (out) out.innerHTML = '<span class="warn">保存失败：' + esc(err) + '</span>';
+  }
+}
+
+async function fbReuse(uid) {
+  const out = $('fbPoolOut');
+  if (out) out.innerHTML = '<span class="hint">正在复用 ' + esc(uid)
+    + ' 登录 dola（要开浏览器，等几分钟）…</span>';
+  try {
+    const res = await jfetch('/api/fb/pool/reuse', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({uid: uid})
+    });
+    if (out) out.innerHTML = '<span class="' + (res.ok ? 'good' : 'warn') + '">'
+      + esc((res.data || {}).note || res.raw || ('HTTP ' + res.status)) + '</span>';
+    loadFbPool();
+    loadAccounts();
+  } catch (err) {
+    if (out) out.innerHTML = '<span class="warn">复用失败：' + esc(err) + '</span>';
+  }
+}
+
+async function fbReuseDue() {
+  const out = $('fbPoolOut');
+  if (out) out.innerHTML = '<span class="hint">正在找一个到期号并复用登录…</span>';
+  try {
+    const res = await jfetch('/api/fb/pool/reuse', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({})
+    });
+    if (out) out.innerHTML = '<span class="' + (res.ok ? 'good' : 'warn') + '">'
+      + esc((res.data || {}).note || res.raw || ('HTTP ' + res.status)) + '</span>';
+    loadFbPool();
+    loadAccounts();
+  } catch (err) {
+    if (out) out.innerHTML = '<span class="warn">复用失败：' + esc(err) + '</span>';
+  }
+}
+
+async function fbCopyLine(uid) {
+  const out = $('fbPoolOut');
+  try {
+    const r = await fetch('/api/fb/pool/line?uid=' + encodeURIComponent(uid));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    const text = d.line || '';
+    // ★ 面板常常是 http:// 访问的，navigator.clipboard 在**非安全上下文里不存在**，
+    //   实测会直接报错（读 clipboard 的 writeText 时对象是空的）。
+    //   所以：先试新 API → 不行退回老的 execCommand → 再不行就把整行显出来
+    //   让用户框选。总之不能只丢一句"复制失败"。
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch (e) { copied = false; }
+    if (!copied) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try { copied = document.execCommand('copy'); } catch (e) { copied = false; }
+      ta.remove();
+    }
+    if (out) {
+      out.innerHTML = (copied
+        ? '<span class="good">✔ 已复制 ' + esc(uid) + ' 的完整发货信息</span>'
+        : '<span class="warn">浏览器不让自动复制 —— 下面是完整一行，点一下框全、手动复制：</span>')
+        + '<div class="kv"><textarea readonly rows="3" style="width:100%"'
+        + ' onclick="this.select()">' + esc(text) + '</textarea></div>';
+    }
+  } catch (err) {
+    if (out) out.innerHTML = '<span class="warn">取发货信息失败：'
+      + esc(err.message || err) + '</span>';
+  }
+}
+
+async function fbDel(uid) {
+  if (!confirm('从脸书账号库里删掉 ' + uid + '？\n\n只删库里这一份，'
+      + 'dola 账号池里的账号不受影响。')) return;
+  try {
+    const res = await jfetch('/api/fb/pool/delete', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({uid: uid})
+    });
+    const out = $('fbPoolOut');
+    if (out) out.innerHTML = '<span class="' + (res.ok ? 'good' : 'warn') + '">'
+      + esc((res.data || {}).note || res.raw || ('HTTP ' + res.status)) + '</span>';
+    loadFbPool();
+  } catch (err) {
+    alert('删除失败：' + err);
+  }
+}
+
+// ---------------- 导出 dola CK（一个号一个文件）----------------
+// 卡片里的按钮 = 只导那个号；勾选多个 + 工具栏按钮 = 一个号一个文件打包成 zip。
+// ★ 为什么自己 fetch + Blob 下载，而不是直接 location.href：
+//   1) 后端出错会带一段 detail（比如「这个号还没有 dola CK」）—— 直接跳转会把
+//      当前页面顶掉，错误就看不见了，还回不来；
+//   2) 响应头带了 X-Ck-Count / X-Ck-Missing，能顺手告诉用户「导了 N 个、少了 M 个」。
+async function _downloadCk(url, opts, fallbackName) {
+  try {
+    const r = await fetch(url, opts);
+    if (r.status === 401) { location.href = '/login'; return null; }
+    if (!r.ok) {
+      let msg = 'HTTP ' + r.status;
+      try {
+        const j = await r.json();
+        msg = j.detail || j.note || j.error || msg;
+      } catch (e) { /* 不是 JSON 就显示状态码 */ }
+      alert('导出失败：' + msg);
+      return null;
+    }
+    const blob = await r.blob();
+    let name = fallbackName;
+    const cd = r.headers.get('content-disposition') || '';
+    const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+    if (m) { try { name = decodeURIComponent(m[1]); } catch (e) { name = m[1]; } }
+    const a = document.createElement('a');
+    const u = URL.createObjectURL(blob);
+    a.href = u;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 5000);
+    return {name: name,
+            ok: parseInt(r.headers.get('x-ck-count') || '0', 10) || 0,
+            missing: parseInt(r.headers.get('x-ck-missing') || '0', 10) || 0};
+  } catch (err) {
+    alert('导出失败：' + err);
+    return null;
+  }
+}
+
+function exportOneCk(email, name) {
+  if (!email) return;
+  // ★ 显式 consume=0：面板里点导出只是**下载一份看看/备份**，
+  //   不许把号交割掉（交割是 API + token 那条路的事：取走即删 + 本机不再用）。
+  // ★ 兜底文件名也用「面板上那个名字」（服务端 Content-Disposition 才是准的，
+  //   这里只是它没给时的退路，不能再退回邮箱）。
+  _downloadCk('/api/accounts/' + encodeURIComponent(email) + '/dola-ck?consume=0',
+              {}, (name || email) + '.dola.ck.json');
+}
+
+function pickedCkEmails() {
+  return [...pickedAccountEmails];
+}
+
+// ★ 2026-10-15（用户：“api取号的JSON文件名还是有账号名字”）：光靠嘴说没用 ——
+//   这个按钮**用 API 同一条路**（consume=0，不交割）打一次，把服务端真正给的
+//   `Content-Disposition` / `X-Account-Name` 原样摆出来，对接方那边一看就知道
+//   是服务端给的名字不对，还是**自己的脚本用邮箱拼了文件名**。
+async function ckNameSelfCheck() {
+  const el = $('viewStatus');
+  const keys = pickedCkEmails();
+  const first = (allAccountItems && allAccountItems[0]) || {};
+  const email = keys.length ? keys[0] : (first.email || first.account_key || '');
+  if (!email) {
+    el.innerHTML = '<span class="hint">先勾一个号（或在账号卡片里点导出），再点这个自检</span>';
+    return;
+  }
+  el.innerHTML = '<span class="hint">正在问服务端要文件名…</span>';
+  try {
+    const r = await fetch('/api/accounts/' + encodeURIComponent(email)
+                          + '/dola-ck?consume=0', {cache: 'no-store'});
+    const cd = r.headers.get('content-disposition') || '(没有这个头)';
+    const nm = r.headers.get('x-account-name') || '(没有这个头)';
+    let got = cd;
+    const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+    if (m) { try { got = decodeURIComponent(m[1]); } catch (e) { got = m[1]; } }
+    const bad = /\@/.test(got) || got.toLowerCase().indexOf(email.toLowerCase()) >= 0;
+    el.innerHTML = (r.ok
+        ? '<span class="' + (bad ? 'warn' : 'good') + '">'
+          + (bad ? '✖ 服务端给的文件名里带账号（这不对）' : '✔ 服务端给的就是面板那个名字')
+          + '</span>'
+        : '<span class="warn">✖ HTTP ' + r.status + '（这个号可能没有 CK）</span>')
+      + '<div class="kv">问的账号：' + esc(email) + '</div>'
+      + '<div class="kv">服务端给的文件名：<b>' + esc(got) + '</b></div>'
+      + '<div class="kv">X-Account-Name：' + esc(nm) + '</div>'
+      + '<div class="kv hint">对接方那边如果文件名还是邮箱，就是**它自己的脚本**'
+      + '在拼名字（把 a["email"] 换成 a["name"]，或读这个 X-Account-Name）。</div>';
+  } catch (err) {
+    el.innerHTML = '<span class="warn">自检失败：' + esc(err) + '</span>';
+  }
+}
+
+// ---------------- 对外 API Token（给别的程序对接） ----------------
+// 面板上只读地显示 token；「重新生成」会让旧 token 立刻失效（对接方要换）。
+async function loadApiToken() {
+  try {
+    const r = await fetch('/api/api-token', {cache: 'no-store'});
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    const el = $('apiTok');
+    if (el) el.textContent = d.token || '（没有）';
+    // 顺带告诉你「你现在的调用方 IP 是多少」——填白名单时不用猜
+    const ip = $('apiClientIp');
+    if (ip) {
+      ip.textContent = d.client_ip
+        ? ('你当前这个调用方 IP 是 ' + d.client_ip
+           + (d.allow_ips ? '；当前只允许 ' + d.allow_ips : '；当前不限 IP'))
+        : '';
+    }
+  } catch (err) { /* 忽略瞬时错误 */ }
+}
+
+async function copyApiToken() {
+  const el = $('apiTok');
+  const tok = el ? el.textContent : '';
+  if (!tok || tok === '（没有）' || tok === '读取中…') return;
+  try {
+    await navigator.clipboard.writeText(tok);
+    alert('已复制 API Token');
+  } catch (err) {
+    alert('复制失败（浏览器不给权限）—— 手动选中复制：\n' + tok);
+  }
+}
+
+async function resetApiToken() {
+  if (!confirm('重新生成 API Token？\n旧 token 会立刻失效 —— 正在对接的程序会报 401，需要换成新的。')) return;
+  try {
+    const r = await fetch('/api/api-token/reset', {method: 'POST'});
+    if (r.status === 401) { location.href = '/login'; return; }
+    const d = await r.json();
+    const el = $('apiTok');
+    if (el && d.token) el.textContent = d.token;
+    alert(d.note || '已重新生成');
+  } catch (err) {
+    alert('失败：' + err);
+  }
+}
+
+function updateCkPickTip() {
+  const el = $('ckPickTip');
+  if (!el) return;
+  const n = pickedCkEmails().length;
+  el.textContent = n ? ('已勾选 ' + n + ' 个') : '';
+}
+
+// 批量删号：勾几个删几个（每个 = 整个文件夹：CK / 历史 / 浏览器数据）
+//   ★ 为什么要有二次确认：这是**不可恢复**的操作，而且一次可能删十几个号。
+//   ★ 正在出片/正在测活的号后端会跳过（见 /api/accounts/delete），这里把原因原样显示出来。
+async function deletePickedAccounts() {
+  const emails = pickedCkEmails();
+  if (!emails.length) {
+    alert('先在账号左边的方框里勾上要删的号；\n（只想删一个也可以展开卡片，用里面的删除按钮）');
+    return;
+  }
+  if (!confirm('确定删除这 ' + emails.length + ' 个账号？\n\n' + emails.join('\n')
+      + '\n\n每个号的**整个文件夹**都会被删：dola CK、登录历史、浏览器数据。\n不可恢复！')) return;
+  $('viewStatus').innerHTML = '<span class="hint">正在删除 ' + emails.length + ' 个账号…</span>';
+  try {
+    const r = await fetch('/api/accounts/delete', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({account_keys: emails})
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      $('viewStatus').innerHTML = '<span class="warn">✖ '
+        + esc(d.detail || ('HTTP ' + r.status)) + '</span>';
+      return;
+    }
+    let h = '<span class="' + ((d.skipped || []).length ? 'warn' : 'good') + '">'
+      + (d.deleted && d.deleted.length ? '✔ ' : '✖ ') + esc(d.note || '') + '</span>';
+    if ((d.deleted || []).length) {
+      h += '<div class="kv good">已删掉：' + esc((d.deleted || []).join('、')) + '</div>';
+    }
+    (d.skipped || []).forEach(s => {
+      h += '<div class="kv warn">跳过 ' + esc(s.account_key) + '：' + esc(s.why) + '</div>';
+    });
+    (d.missing || []).forEach(k => {
+      h += '<div class="kv">本来就没有：' + esc(k) + '</div>';
+    });
+    $('viewStatus').innerHTML = h;
+    (d.deleted || []).forEach(email => {
+      pickedAccountEmails.delete(email);
+      openedAccountEmails.delete(email);
+    });
+    (d.missing || []).forEach(email => pickedAccountEmails.delete(email));
+    lastAccHtml = '';        // 强制重渲染，否则删掉的卡片还在
+    loadAccounts();
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+// 清掉"已交割"的空壳账号（被 API 取走过 CK 的那些）
+//   ★ 为什么要有它：早期交割只删 CK 文件、账号壳还留在列表里
+//     （用户原话："ck 是删了但是这个记录还留着应该也一起删掉的"）。
+//     现在交割默认连文件夹一起删，这个按钮专门清**以前留下的**那些。
+async function cleanupHandovers() {
+  if (!confirm('清掉「已被 API 取走（已交割）」的账号？\n\n'
+      + '只会删这一类号（CK 已经不在、本机也不能再用），其它号一根毛都不会动。\n'
+      + '每个号的整个文件夹（含历史/浏览器数据）会被删掉，不可恢复。')) return;
+  $('viewStatus').innerHTML = '<span class="hint">正在清已交割的空壳…</span>';
+  try {
+    const r = await fetch('/api/accounts/cleanup-handovers', {method: 'POST'});
+    const d = await r.json();
+    if (!r.ok) {
+      $('viewStatus').innerHTML = '<span class="warn">✖ '
+        + esc(d.detail || ('HTTP ' + r.status)) + '</span>';
+      return;
+    }
+    let h = '<span class="' + ((d.removed || []).length ? 'good' : 'hint') + '">✔ '
+      + esc(d.note || '') + '</span>';
+    (d.removed || []).forEach(k => {
+      h += '<div class="kv good">已清掉：' + esc(k) + '</div>';
+    });
+    (d.skipped || []).forEach(s => {
+      h += '<div class="kv warn">跳过 ' + esc(s.account_key) + '：' + esc(s.why) + '</div>';
+    });
+    $('viewStatus').innerHTML = h;
+    lastAccHtml = '';
+    loadAccounts();
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+async function cleanupBrowserCaches() {
+  if (!confirm('清理未运行账号的 Chromium 缓存？\n\n'
+      + '只删除可再生缓存，不动 CK、Cookies、Local Storage、账号或登录历史。')) return;
+  $('viewStatus').innerHTML = '<span class="hint">正在清理闲置浏览器缓存…</span>';
+  try {
+    const r = await fetch('/api/accounts/cleanup-cache', {method: 'POST'});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    $('viewStatus').innerHTML = '<span class="good">✔ '
+      + esc(d.note || '缓存清理完成') + '；释放 '
+      + ((d.bytes_freed || 0) / 1048576).toFixed(1) + ' MB，清理目录 ' + (d.cleared_dirs || 0)
+      + ' 个，跳过运行中 profile ' + (d.skipped_active || 0) + ' 个。</span>';
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">缓存清理失败：'
+      + esc(err.message || err) + '</span>';
+  }
+}
+
+async function exportPickedCk() {
+  const keys = pickedCkEmails();
+  if (!keys.length) {
+    alert('先在账号左边的方框里勾上要导出的号；\n只想导一个也可以直接在卡片里点「⬇ 导出 dola CK」。');
+    return;
+  }
+  if (keys.length === 1) { exportOneCk(keys[0]); return; }
+  const r = await _downloadCk('/api/accounts/dola-ck/export',
+    // ★ consume:false —— 面板批量导出也只下载，不交割（交割是 API+token 那条路的默认行为）
+    {method: 'POST', headers: {'Content-Type': 'application/json'},
+     body: JSON.stringify({account_keys: keys, consume: false})}, 'dola-ck-export.zip');
+  if (r && r.missing) {
+    alert('已导出 ' + r.ok + ' 个号；另外 ' + r.missing
+          + ' 个号没有 dola CK（zip 里的「_没找到 CK 的号.txt」写了是哪几个）。');
+  }
+}
+
+// ★ 勾选框在 <summary> 里：点它不能顺手把卡片展开/收起 —— 在**捕获阶段**先拦住冒泡。
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (t && t.classList && t.classList.contains('acc-pick')) ev.stopPropagation();
+}, true);
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t && t.classList && t.classList.contains('acc-pick')) updateCkPickTip();
+});
+
+// 「今天要登录多少」手动改过就不再被服务端值覆盖
+document.addEventListener('input', (ev) => {
+  if (ev.target && ['importGap'].indexOf(ev.target.id) >= 0)
+    ev.target.dataset.touched = '1';
+});
+
+// 账号卡片里的按钮用**事件委托**：卡片是 innerHTML 换过的，直接绑 onclick 会失效
+document.addEventListener('click', (ev) => {
+  const otp = ev.target.closest && ev.target.closest('.acc-otp');
+  if (otp) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openOtp(otp.dataset.email);
+    return;
+  }
+  const auto = ev.target.closest && ev.target.closest('.acc-auto');
+  if (auto) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    autoLogin(auto.dataset.email);
+    return;
+  }
+  const b = ev.target.closest && ev.target.closest('.acc-open');
+  if (b) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openView(b.dataset.email, b.dataset.target);
+    return;
+  }
+  const rs = ev.target.closest && ev.target.closest('.acc-resume');
+  if (rs) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    resumeAuto(rs.dataset.email);
+    return;
+  }
+  const ck = ev.target.closest && ev.target.closest('.acc-ck');
+  if (ck) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    exportOneCk(ck.dataset.email, ck.dataset.name);
+    return;
+  }
+  // ⑥ 脸书账号库的按钮（卡片在 #fbPool 里，不在 #accounts 里）
+  const fbReuseBtn = ev.target.closest && ev.target.closest('.fb-reuse');
+  if (fbReuseBtn) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    fbReuse(fbReuseBtn.dataset.uid);
+    return;
+  }
+  const fbLineBtn = ev.target.closest && ev.target.closest('.fb-line');
+  if (fbLineBtn) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    fbCopyLine(fbLineBtn.dataset.uid);
+    return;
+  }
+  const fbDelBtn = ev.target.closest && ev.target.closest('.fb-del');
+  if (fbDelBtn) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    fbDel(fbDelBtn.dataset.uid);
+    return;
+  }
+  const del = ev.target.closest && ev.target.closest('.acc-del');
+  if (!del) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  delAccount(del.dataset.email);
+});
+
+// ★ 统一的安全 fetch（2026-10-04 加）：服务端 500 时回的是纯文本 "Internal Server Error"，
+//   直接 r.json() 会在前端报 `SyntaxError: Unexpected token 'I' ... is not valid JSON`
+//   —— 用户看到的就只能是这句天书。现在把 HTTP 码和原文一起显示出来。
+async function jfetch(url, opts) {
+  const r = await fetch(url, opts);
+  const text = await r.text();
+  let data = null, raw = '';
+  try { data = text ? JSON.parse(text) : null; }
+  catch (err) { raw = (text || '').slice(0, 300); }
+  return { ok: r.ok, status: r.status, data, raw };
+}
+
+async function clearAliveVerdict() {
+  if (!confirm('把之前误判的「失效」标记清掉？\n\n' +
+               '只改「活着 / 失效」这个标记（改回「没测过」），\n' +
+               '不会动 ck，也不会动登录历史。\n\n' +
+               '清掉后：旧测活标记不再影响出片；CK 和登录历史不变。')) return;
+  const el = $('viewStatus');
+  el.innerHTML = '<span class="hint">正在清掉误判…</span>';
+  try {
+    const res = await jfetch('/api/accounts/clear-alive', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({})
+    });
+    if (!res.data) {
+      el.innerHTML = '<span class="warn">✖ 服务端返回了 HTTP ' + res.status
+        + '（不是 JSON）：' + esc(res.raw || '(空)') + '</span>'
+        + '<div class="kv hint">去面板上点「诊断」看服务端错误，或看 .tmp/server.err.log 的尾巴</div>';
+      return;
+    }
+    const d = res.data;
+    let h = (res.ok ? '<span class="good">✔ ' : '<span class="warn">✖ ')
+      + esc(d.note || d.detail || ('HTTP ' + res.status)) + '</span>';
+    if ((d.cleared || []).length)
+      h += '<div class="kv">清掉的是：' + esc(d.cleared.join('、')) + '</div>';
+    el.innerHTML = h;
+    loadAccounts();
+  } catch (err) {
+    el.innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+// ---------------- 设置 ----------------
+async function loadSettings() {
+  try {
+    const d = await (await fetch('/api/settings')).json();
+    const gap = $('importGap');
+    if (gap && !gap.dataset.touched) gap.value = (d.login_interval_sec == null ? 25 : d.login_interval_sec);
+    const pa = $('poolAutoRun');
+    if (pa) pa.checked = (d.pool_auto_run == null ? true : !!d.pool_auto_run);
+  } catch (err) { /* 静默 */ }
+  try {
+    const r = await fetch('/api/settings');
+    const d = await r.json();
+    if ($('setVideoConc')) $('setVideoConc').value = d.video_concurrency;
+    if ($('setCkDelAcc')) {
+      // 老站点没这个键时按默认（开）显示 —— 后端默认也是开
+      $('setCkDelAcc').checked = (d.ck_take_delete_account == null
+        ? true : !!d.ck_take_delete_account);
+    }
+    if ($('setAllowIps')) $('setAllowIps').value = d.api_allow_ips || '';
+    const el = $('setOut');
+    if (el && !el.innerHTML) {
+      el.innerHTML = '<span class="hint">当前：视频并发 ' + esc(d.video_concurrency)
+        + '，API 取号后 ' + (d.ck_take_delete_account === false
+            ? '只删 CK（号留着）' : '连账号一起删') + '</span>';
+    }
+  } catch (err) { /* 静默 */ }
+}
+
+async function saveSettings() {
+  const vc = parseInt(($('setVideoConc') || {}).value, 10);
+  const delacc = ($('setCkDelAcc') || {}).checked;
+  const ips = (($('setAllowIps') || {}).value || '').trim();
+  $('setOut').innerHTML = '<span class="hint">正在保存…</span>';
+  try {
+    const r = await fetch('/api/settings', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ video_concurrency: vc,
+                 ck_take_delete_account: !!delacc,
+                             api_allow_ips: ips })
+    });
+    const d = await r.json();
+    $('setOut').innerHTML = (r.ok ? '<span class="good">✔ ' : '<span class="warn">✖ ')
+      + esc(d.note || d.detail || ('HTTP ' + r.status)) + '</span>';
+    loadAccounts();
+  } catch (err) {
+    $('setOut').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+// 删掉一个账号（整个文件夹：ck / 历史 / 浏览器数据）
+async function delAccount(email) {
+  if (!confirm('确定删掉这个账号吗？\n\n' + email +
+               '\n\n会把它的整个文件夹删掉：ck、历史、浏览器数据都没了。')) return;
+  $('viewStatus').innerHTML = '<span class="hint">正在删除 ' + esc(email) + '…</span>';
+  try {
+    const r = await fetch('/api/accounts/' + encodeURIComponent(email),
+                          { method: 'DELETE' });
+    const d = await r.json();
+    $('viewStatus').innerHTML = (r.ok ? '<span class="good">✔ ' : '<span class="warn">✖ ')
+      + esc(d.note || d.detail || ('HTTP ' + r.status)) + '</span>';
+    if (r.ok) {
+      pickedAccountEmails.delete(email);
+      openedAccountEmails.delete(email);
+    }
+    lastAccHtml = '';        // 强制重渲染，否则删掉的卡片还在
+    loadAccounts();
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+// 把「已录入密码、且还没有 dola CK」的号全部排到队列里逐个跑
+async function doAutoAll() {
+  const text = ($('bulk') || {}).value || '';
+  $('bulkOut').innerHTML = '<span class="hint">正在排队…</span>';
+  try {
+    const r = await fetch('/api/accounts/auto-login-all', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ text: text, skip_has_ck: true })
+    });
+    const d = await r.json();
+    // ★ 2026-10-16：这条路的输出改成和 doImport **同一套紧凑渲染**（一行摘要 +
+    //   名单默认收起、展开是带滚动条的盒子）。以前这里是老写法：把每个名字直接拼成
+    //   <div>，号一多页面照样被拉得很长（用户报的就是这个）。
+    const im = d.imported || {};
+    const added = im.added || [], updated = im.updated || [];
+    const filtered = (im.filtered_recovery || []).map(x => x.recovery || x);
+    const skipped = im.skipped || [];
+    const queued = (d.queued || []).map(x => x.email || x);
+    const noPwd = (d.no_password || []).map(x => x.email || x);
+    const done = (d.already_ok || []).map(x => x.email || x);
+    const parts = [];
+    if (added.length) parts.push('新增 ' + added.length);
+    if (updated.length) parts.push('更新 ' + updated.length);
+    if (queued.length) parts.push('已排队 ' + queued.length);
+    if (done.length) parts.push('已有 CK ' + done.length);
+    if (skipped.length) parts.push('没认出 ' + skipped.length);
+    if (noPwd.length) parts.push('没密码 ' + noPwd.length);
+    if (filtered.length) parts.push('过滤辅助邮箱 ' + filtered.length);
+    let h = (d.ok ? '<span class="good">✔ ' : '<span class="warn">✖ ')
+      + esc(d.note || d.detail || '') + '</span>';
+    h += '<div class="bulk-line">'
+      + (parts.length ? esc(parts.join(' · ')) : '（没有需要处理的）') + '</div>';
+    h += _bulkNames('➕ 新增的号', added);
+    h += _bulkNames('♻ 更新的号', updated);
+    h += _bulkNames('⏳ 已排队自动跑（一个跑完再跑下一个）', queued);
+    h += _bulkNames('✅ 已经有 dola CK（没动它们）', done);
+    h += _bulkNames('⚠ 没录密码，自动登录做不了（要把密码补上）', noPwd);
+    h += _bulkNames('⛔ 已过滤的辅助邮箱（不会被当成账号）', filtered);
+    h += _bulkNames('✖ 没认出邮箱的行', skipped);
+    $('bulkOut').innerHTML = h;
+    refresh();
+    loadAccounts();
+  } catch (err) {
+    $('bulkOut').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+// Google 弹两步验证时：你去窗口里手动点完，再点「我已登完，继续」——
+// 我们从**同一个窗口**把 cookie 导出来，后面「登 dola、存 dola CK」就全自动了。
+async function resumeAuto(email) {
+  $('viewStatus').innerHTML = '<span class="hint">正在从留着的窗口导 CK，然后自动登 dola…</span>';
+  try {
+    const r = await fetch('/api/accounts/auto-login/resume', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ account_key: email })
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      $('viewStatus').innerHTML = '<span class="warn">✖ '
+        + esc(d.detail || ('HTTP ' + r.status)) + '</span>';
+      return;
+    }
+    $('viewStatus').innerHTML = '<span class="good">✔ ' + esc(d.note || '')
+      + '</span><span class="hint"> 进度看下面的「任务」卡片</span>';
+    refresh();
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+async function autoLogin(email) {
+  $('viewStatus').innerHTML = `<span class="hint">正在启动「自动登录 → Dola」…</span>`;
+  try {
+    const r = await fetch('/api/accounts/auto-login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ account_key: email })
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      $('viewStatus').innerHTML = '<span class="warn">✖ '
+        + esc(d.detail || ('HTTP ' + r.status)) + '</span>';
+      return;
+    }
+    $('viewStatus').innerHTML = '<span class="good">✔ ' + esc(d.note || '')
+      + '</span><span class="hint"> 进度看下面的「任务」卡片</span>';
+    refresh();
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+async function openView(email, target) {
+  $('viewStatus').innerHTML = `<span class="hint">正在打开 ${esc(email)} 的 ${esc(target)} 窗口…</span>`;
+  try {
+    const r = await fetch('/api/accounts/view', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ account_key: email, target: target })
+    });
+    const d = await r.json();
+    $('viewStatus').innerHTML = (d.ok ? '<span class="good">✔ ' : '<span class="warn">✖ ')
+      + esc(d.note || '') + '</span>';
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+async function closeView() {
+  try {
+    const r = await fetch('/api/accounts/view/close', { method:'POST' });
+    const d = await r.json();
+    $('viewStatus').innerHTML = '<span class="hint">' + esc(d.note || '已关闭') + '</span>';
+
+  } catch (err) {
+    $('viewStatus').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+// ---- 登录间隔 / 池子自动排队（2026-10-16 用户：“手动导入的账号能设置登录间隔时间吗”）
+// 都走**老的** POST /api/settings（加的是可选字段，没有新增路由）。
+async function postSettings(body) {
+  const r = await fetch('/api/settings', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) });
+  return await r.json();
+}
+async function saveImportGap() {
+  const raw = parseInt(($('importGap') || {}).value, 10);
+  const v = Math.max(0, Math.min(3600, isNaN(raw) ? 25 : raw));
+  const el = $('importGap');
+  if (el) el.value = v;
+  const out = $('importGapOut');
+  if (out) out.innerHTML = '<span class="hint">正在保存…</span>';
+  await postSettings({ login_interval_sec: v });
+  if (out) {
+    try {                          // 回读服务端：存不上要看得见
+      const d = await (await fetch('/api/settings')).json();
+      out.innerHTML = '<span class="good">✔ 已保存（服务端现在是 '
+        + esc(d.login_interval_sec) + ' 秒）</span>';
+    } catch (err) {
+      out.innerHTML = '<span class="warn">✖ 没读回来：' + esc(err) + '</span>';
+    }
+  }
+}
+async function savePoolAuto() {
+  const v = !!($('poolAutoRun') || {}).checked;
+  const out = $('poolAutoOut');
+  if (out) out.innerHTML = '<span class="hint">正在保存…</span>';
+  await postSettings({ pool_auto_run: v });
+  if (out) out.innerHTML = '<span class="good">✔ ' + (v ? '已开启' : '已关闭') + '</span>';
+}
+function pstat(k, v, cls) {
+  return '<span class="stat"><b>' + esc(k) + '</b>'
+    + '<span' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(v) + '</span></span>';
+}
+
+// 视频任务统计来自 /api/progress（纯读本地状态）
+async function loadProgress() {
+  let d;
+  try {
+    const r = await fetch('/api/progress');
+    if (r.status === 401) { location.href = '/login'; return; }
+    d = await r.json();
+  } catch (err) { return; }        // 瞬时错误不管
+  const L = d.login || {}, V = d.video || {};
+  const lh = $('progLoginHint'), lb = $('progLoginBar'), ls = $('progLoginStats');
+  if (lh) lh.textContent = L.total ? ('完成 ' + L.done + ' / ' + L.total) : '还没有任务';
+  if (lb) {
+    lb.style.width = (L.pct || 0) + '%';
+    lb.className = (L.total && L.done >= L.total) ? 'ok' : '';
+  }
+  if (ls) ls.innerHTML = pstat('排队', L.queued || 0) + pstat('跑着', L.running || 0)
+    + pstat('成功', L.success || 0, 'good') + pstat('失败', L.failed || 0, 'warn')
+    + pstat('待跑（账号池）', L.pending_queue || 0);
+
+  const vh = $('videoProgHint'), vs = $('videoProgStats'), vl = $('videoProgList');
+  const vn = $('videoProgNote');
+  if (vh) {
+    vh.textContent = V.has_runner
+      ? ('队列 ' + (V.queue || 0) + ' · 跑着 ' + (V.running || 0))
+      : '尚未接入任务队列';
+  }
+  if (vs) vs.innerHTML = pstat('并发', (V.concurrency || 0) + ' 路')
+    + pstat('工作线程', V.workers == null ? '?' : V.workers)
+    + pstat('可跑视频的号', V.can_video || 0, 'good')
+    + pstat('被挡住的号', V.blocked || 0, (V.blocked ? 'warn' : ''));
+  if (vl) {
+    const rs = Object.keys(V.reasons || {});
+    vl.innerHTML = rs.length
+      ? rs.map(k => '<div class="arow"><span>' + esc(k) + '</span><em>'
+                    + esc(V.reasons[k]) + ' 个</em></div>').join('')
+      : '';
+  }
+  if (vn) {
+    vn.innerHTML = V.has_runner
+      ? ('已完成 ' + (V.done || 0) + ' · 失败 ' + (V.failed || 0))
+      : ('右边这些是<b>当前就绪度</b>：能跑视频的号 / 被挡住的号（含原因）。'
+         + '真正的出片任务队列还没接进来（实施计划里的 P2），'
+         + '接进来后这一栏会自动显示 <b>队列 / 跑着 / 完成 / 失败</b>。');
+  }
+}
+
+// ★ 2026-10-16 用户：“我手动添加账号进去保存并解析，解析成功了全部显示在下面
+//   把页面拉得很长很长”。规矩：**一行摘要 + 名单默认收起（展开也是带滚动条的盒子）**，
+//   信息一点都不少，但页面不再被撑长。
+function _bulkNames(title, list) {
+  if (!list || !list.length) return '';
+  return `<details class="names"><summary>${esc(title)}（${list.length} 条）</summary>`
+    + '<div class="namelist">'
+    + list.map(x => '<div>' + esc(String(x)) + '</div>').join('')
+    + '</div></details>';
+}
+
+async function doImport() {
+  const text = $('bulk').value;
+  if (!text.trim()) { $('bulkOut').innerHTML = '<span class="hint">先粘贴账号行</span>'; return; }
+  $('bulkOut').innerHTML = '<span class="hint">解析中…</span>';
+  try {
+    const r = await fetch('/api/accounts/import', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ text: text, auto_start: !!($('autoStart') || {}).checked })
+    });
+    const d = await r.json();
+    const added = d.added || [], updated = d.updated || [];
+    const queued = (d.queued || []).map(x => x.email || x);
+    const skipped = d.skipped || [];
+    const filtered = (d.filtered_recovery || []).map(x => x.recovery || x);
+    const noPwd = (d.queue_skipped || []).map(x => x.email || x);
+    const done = (d.already_ok || []).map(x => x.email || x);
+    // ---- ① 一行摘要（页面高度只多这一行）----
+    const parts = [];
+    if (added.length) parts.push('新增 ' + added.length);
+    if (updated.length) parts.push('更新 ' + updated.length);
+    if (queued.length) parts.push('已排队 ' + queued.length);
+    if (done.length) parts.push('已有 CK ' + done.length);
+    if (skipped.length) parts.push('没认出 ' + skipped.length);
+    if (noPwd.length) parts.push('没密码 ' + noPwd.length);
+    if (filtered.length) parts.push('过滤辅助邮箱 ' + filtered.length);
+    let h = (d.ok ? '<span class="good">✔ ' : '<span class="warn">✖ ')
+      + esc(d.note || '') + '</span>';
+    h += '<div class="bulk-line">'
+      + (parts.length ? esc(parts.join(' · ')) : '（没有需要处理的）') + '</div>';
+    // ---- ② 名单默认收起；展开后是带滚动条的盒子 ----
+    h += _bulkNames('➕ 新增的号', added);
+    h += _bulkNames('♻ 更新的号', updated);
+    h += _bulkNames('⏳ 已排队自动跑（一个跑完再跑下一个）', queued);
+    h += _bulkNames('✅ 已经有 dola CK（没动它们）', done);
+    h += _bulkNames('⚠ 没录密码，自动登录做不了（要把密码补上）', noPwd);
+    h += _bulkNames('⛔ 已过滤的辅助邮箱（不会被当成账号）', filtered);
+    h += _bulkNames('✖ 没认出邮箱的行', skipped);
+    $('bulkOut').innerHTML = h;
+    loadAccounts();
+  } catch (err) {
+    $('bulkOut').innerHTML = '<span class="warn">请求失败：' + esc(err) + '</span>';
+  }
+}
+
+function openPw() {
+  $('pwCard').style.display = 'block';
+  $('pwMsg').textContent = '';
+  $('pwOld').value = ''; $('pwNew').value = '';
+  $('pwOld').focus();
+}
+function closePw() { $('pwCard').style.display = 'none'; }
+
+async function doChangePw() {
+  const oldP = $('pwOld').value, newP = $('pwNew').value;
+  if (!oldP || !newP) { $('pwMsg').textContent = '两个都要填'; return; }
+  $('pwMsg').textContent = '保存中…';
+  const r = await fetch('/api/auth/change-password', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ old_password: oldP, new_password: newP })
+  });
+  if (r.ok) {
+    $('pwMsg').textContent = '✔ 已更新，下次用新密码登录';
+    $('pwOld').value = ''; $('pwNew').value = '';
+  } else {
+    const e = await r.json().catch(()=>({}));
+    $('pwMsg').textContent = '✖ ' + (e.detail || r.status);
+  }
+}
+
+async function doLogout() {
+  await fetch('/api/auth/logout', { method:'POST' }).catch(()=>{});
+  location.href = '/login';
+}
+
+// ---- 草稿：刷新/重启后不用重贴（账号行也不至于丢）----
+const DRAFT_KEYS = { bulk: 'dola.bulk.draft' };
+function restoreDraft() {
+  for (const [id, key] of Object.entries(DRAFT_KEYS)) {
+    const el = $(id);
+    if (!el) continue;
+    const v = localStorage.getItem(key);
+    if (v && !el.value.trim()) el.value = v;
+  }
+}
+// 手动把表单当前值存成草稿（程序改过输入框的值之后要显式调一下）
+function saveDraft() {
+  for (const [id, key] of Object.entries(DRAFT_KEYS)) {
+    const el = $(id);
+    if (!el) continue;
+    const v = el.value || '';
+    if (v) localStorage.setItem(key, v);
+    else localStorage.removeItem(key);   // ★ 空值要把草稿删掉，
+  }                                      //   否则刷新又把它填回来了
+}
+function bindDraft() {
+  for (const [id, key] of Object.entries(DRAFT_KEYS)) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener('input', () => localStorage.setItem(key, el.value));
+  }
+}
+restoreDraft();
+bindDraft();
+
+loadMe();
+loadEnv();
+bootPane();   // 先把上次看的那一块亮出来（各块自己的加载不受影响）
+refresh();
+loadAccounts();
+loadSettings();
+loadApiToken();
+loadProgress();
+loadFbPool();
+// 每个轮询等上一次请求完成后再计时；后台标签页暂停周期请求。
+const otpState = {key:'', code:'', deadline:0, generation:0, loading:false, timer:null};
+function closeOtp() {
+  otpState.generation++;
+  otpState.key = ''; otpState.code = ''; otpState.deadline = 0;
+  otpState.loading = false;
+  clearInterval(otpState.timer);
+  otpState.timer = null;
+  if ($('otpDialog').open) $('otpDialog').close();
+  $('otpCode').textContent = '—';
+  $('otpCopy').disabled = true;
+}
+function openOtp(key) {
+  closeOtp();
+  otpState.key = key;
+  $('otpMessage').textContent = '';
+  $('otpCountdown').textContent = '加载中…';
+  $('otpDialog').showModal();
+  otpState.timer = setInterval(updateOtpCountdown, 250);
+  refreshOtpCode();
+}
+async function refreshOtpCode() {
+  if (!otpState.key || otpState.loading) return;
+  const generation = otpState.generation;
+  otpState.loading = true;
+  const started = performance.now();
+  try {
+    const response = await fetch('/api/accounts/' + encodeURIComponent(otpState.key) + '/2fa-code', {method:'POST', cache:'no-store'});
+    const data = await response.json();
+    if (generation !== otpState.generation) return;
+    if (!response.ok) throw new Error(data.detail || '获取验证码失败');
+    const remaining = (data.expires_at - data.server_time) * 1000 - (performance.now() - started);
+    if (remaining <= 0) throw new Error('验证码已过期，请点击刷新');
+    otpState.code = data.code;
+    otpState.deadline = performance.now() + remaining;
+    $('otpCode').textContent = data.code.slice(0,3) + ' ' + data.code.slice(3);
+    $('otpCopy').disabled = false;
+    $('otpMessage').textContent = '到期后自动更新';
+    updateOtpCountdown();
+  } catch (error) {
+    if (generation !== otpState.generation) return;
+    otpState.code = ''; otpState.deadline = 0;
+    $('otpCode').textContent = '—'; $('otpCopy').disabled = true;
+    $('otpCountdown').textContent = '';
+    $('otpMessage').textContent = error.message;
+  } finally {
+    if (generation === otpState.generation) otpState.loading = false;
+  }
+}
+function updateOtpCountdown() {
+  if (!otpState.key || !otpState.deadline) return;
+  const remaining = otpState.deadline - performance.now();
+  if (remaining <= 0) {
+    otpState.code = ''; otpState.deadline = 0;
+    $('otpCode').textContent = '—'; $('otpCopy').disabled = true;
+    $('otpCountdown').textContent = '正在更新…';
+    refreshOtpCode();
+  } else $('otpCountdown').textContent = Math.ceil(remaining / 1000) + ' 秒后更新';
+}
+async function copyOtp() {
+  if (!otpState.code || performance.now() >= otpState.deadline) {
+    updateOtpCountdown(); return;
+  }
+  try {
+    await navigator.clipboard.writeText(otpState.code);
+    $('otpMessage').textContent = '已复制';
+  } catch (error) {
+    $('otpMessage').textContent = '复制失败，可选中验证码手动复制';
+  }
+}
+$('otpDialog').addEventListener('cancel', closeOtp);
+function startPolling(task, delay) {
+  async function tick() {
+    try {
+      if (!document.hidden) await task.call(null);
+    } catch (error) {
+      console.warn('轮询请求失败', error);
+    } finally {
+      setTimeout(tick, delay);
+    }
+  }
+  setTimeout(tick, delay);
+}
+startPolling(refresh, 3000);
+startPolling(loadAccounts, 15000);
+startPolling(loadProgress, 4000);
+startPolling(loadFbPool, 30000);</script>
+</body>
+</html>

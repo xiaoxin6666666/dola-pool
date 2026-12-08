@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>登录 · dola 控制台</title>
+<style>
+  :root { --line:#e3e6ea; --bg:#f6f7f9; --ink:#1f2328; --muted:#6b7280; --bad:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); display:flex;
+         min-height:100vh; align-items:center; justify-content:center;
+         font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif; }
+  .box { background:#fff; border:1px solid var(--line); border-radius:12px;
+         padding:26px 28px 22px; width:340px; box-shadow:0 6px 24px rgba(0,0,0,.06); }
+  h1 { font-size:18px; margin:0 0 2px; }
+  .sub { color:var(--muted); font-size:12.5px; margin-bottom:16px; }
+  label { display:block; font-weight:600; font-size:13px; margin:12px 0 4px; }
+  input { width:100%; border:1px solid var(--line); border-radius:6px;
+          padding:9px 11px; font:inherit; }
+  input:focus { outline:none; border-color:#1f6feb; box-shadow:0 0 0 3px #1f6feb22; }
+  button { width:100%; margin-top:18px; border:1px solid #1f6feb; background:#1f6feb;
+           color:#fff; border-radius:6px; padding:9px 14px; font:inherit;
+           cursor:pointer; }
+  button:hover { background:#1a5fd0; }
+  button:disabled { opacity:.6; cursor:default; }
+  .msg { margin-top:12px; font-size:12.5px; min-height:18px; color:var(--bad); }
+  .hint { margin-top:14px; font-size:12px; color:var(--muted);
+          border-top:1px solid var(--line); padding-top:12px; }
+  code { background:#f0f2f5; border-radius:4px; padding:1px 5px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>dola 控制台</h1>
+  <div class="sub">请先登录</div>
+
+  <label>用户名</label>
+  <input id="user" value="admin" autocomplete="username" autofocus>
+
+  <label>密码</label>
+  <input id="pass" type="password" autocomplete="current-password">
+
+  <button id="go">登录</button>
+  <div class="msg" id="msg"></div>
+
+  <div class="hint">
+    不知道密码？第一次启动时控制台会打印一个随机密码，
+    也写在服务器上的 <code>app\auth.txt</code>（看完可以删）。
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function doLogin() {
+  const user = $('user').value.trim();
+  const pass = $('pass').value;
+  if (!user || !pass) { $('msg').textContent = '用户名和密码都要填'; return; }
+  $('go').disabled = true;
+  $('msg').textContent = '登录中…';
+  try {
+    const r = await fetch('/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user, password: pass })
+    });
+    if (r.ok) { location.href = '/'; return; }
+    const e = await r.json().catch(() => ({}));
+    $('msg').textContent = e.detail || '登录失败';
+  } catch (err) {
+    $('msg').textContent = '请求失败：' + err;
+  }
+  $('go').disabled = false;
+}
+
+$('go').addEventListener('click', doLogin);
+$('pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+$('user').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('pass').focus(); });
+</script>
+</body>
+</html>
